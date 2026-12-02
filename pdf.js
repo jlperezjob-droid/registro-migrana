@@ -1,0 +1,288 @@
+/*
+ * Informe PDF para el neurólogo (A4 horizontal), generado en el móvil con jsPDF.
+ * Páginas: calendario como el papel, medicación, solo dolor, vómitos y mareo, resumen mensual y notas.
+ */
+(function () {
+  'use strict';
+  var R = window.RegMed;
+  var MONTHS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+  var MONTHS_LONG = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  var PAIN_FILL = ['#EAF3DE', '#FAEEDA', '#F5C4B3', '#F09595'];
+  var PAIN_INK = ['#27500A', '#633806', '#712B13', '#501313'];
+  var VM = { v: ['#F0997B', '#4A1B0C'], m: ['#CECBF6', '#26215C'], vm: ['#D85A30', '#FFFFFF'] };
+  var GRID = '#C9C6BE', INK = '#1F2428', MUTED = '#6B7177', RED = '#B42318';
+  var PW = 297, PH = 210, M = 10;
+
+  function rgb(hex) { var n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+  function fill(doc, hex) { var c = rgb(hex); doc.setFillColor(c[0], c[1], c[2]); }
+  function draw(doc, hex) { var c = rgb(hex); doc.setDrawColor(c[0], c[1], c[2]); }
+  function ink(doc, hex) { var c = rgb(hex); doc.setTextColor(c[0], c[1], c[2]); }
+  function p2(n) { return (n < 10 ? '0' : '') + n; }
+  function fmtDate(ms) { var d = new Date(ms); return p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear(); }
+
+  function build(o) {
+    var JsPDF = window.jspdf.jsPDF;
+    var doc = new JsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    var st = o.state, now = o.now, months = o.months;
+    var idx = R.indexDoses(st.doses), medsById = R.byId(st.meds);
+    var multiYear = months[0].y !== months[months.length - 1].y;
+    var sums = months.map(function (mm) { return R.monthSummary(mm.y, mm.m, st.days, idx, st.meds, now); });
+    var todayKey = R.dayKey(now);
+    // Medicamentos que salen en el informe: activos y cualquiera con tomas en el periodo
+    var used = {};
+    sums.forEach(function (s) { Object.keys(s.perMed).forEach(function (id) { used[id] = true; }); });
+    var meds = st.meds.filter(function (m) { return !m.archived || used[m.id]; })
+      .sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
+    var rangeText = MONTHS[months[0].m] + ' ' + months[0].y + ' – ' + MONTHS[months[months.length - 1].m] + ' ' + months[months.length - 1].y;
+    var periodText = /^Año/.test(o.periodLabel || '') ? o.periodLabel : (o.periodLabel ? o.periodLabel + ' (' + rangeText + ')' : rangeText);
+    var pageNo = 0;
+
+    function header(title, subtitle) {
+      if (pageNo++) doc.addPage('a4', 'landscape');
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(14); ink(doc, INK);
+      doc.text('Registro de migraña' + (o.patientName ? ' — ' + o.patientName : ''), M, M + 5);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); ink(doc, MUTED);
+      doc.text(periodText, PW - M, M + 2, { align: 'right' });
+      doc.text('Generado el ' + fmtDate(now), PW - M, M + 6.5, { align: 'right' });
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(11); ink(doc, INK);
+      doc.text(title, M, M + 13);
+      if (subtitle) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); ink(doc, MUTED); doc.text(subtitle, M, M + 17.5); }
+    }
+
+    /** Cuadrícula de 31 filas por mes, con filas de resumen al pie. */
+    function grid(cellFn, sumRows) {
+      var top = M + 21, labelW = 12;
+      var legendH = 9;
+      var avail = PH - M - top - legendH;
+      var headH = 5.5, sumH = 4.6;
+      var rowH = Math.min(4.6, (avail - headH - sumRows.length * sumH) / 31);
+      var colW = Math.min(40, (PW - 2 * M - labelW) / months.length);
+      var x0 = M + ((PW - 2 * M) - (labelW + colW * months.length)) / 2;
+      doc.setLineWidth(0.15); draw(doc, GRID);
+      // Cabecera de meses
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(8); ink(doc, INK);
+      months.forEach(function (mm, i) {
+        var x = x0 + labelW + i * colW;
+        doc.rect(x, top, colW, headH);
+        doc.text(MONTHS[mm.m] + (multiYear ? ' ' + String(mm.y).slice(2) : ''), x + colW / 2, top + headH / 2, { align: 'center', baseline: 'middle' });
+      });
+      // Días
+      for (var d = 1; d <= 31; d++) {
+        var y = top + headH + (d - 1) * rowH;
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(7); ink(doc, MUTED);
+        doc.text(String(d), x0 + labelW - 1.5, y + rowH / 2, { align: 'right', baseline: 'middle' });
+        months.forEach(function (mm, i) {
+          var x = x0 + labelW + i * colW;
+          var nd = new Date(mm.y, mm.m + 1, 0).getDate();
+          if (d > nd) { fill(doc, '#EEEDE9'); doc.rect(x, y, colW, rowH, 'FD'); return; }
+          var key = R.keyOf(mm.y, mm.m, d);
+          if (key > todayKey) { doc.rect(x, y, colW, rowH); return; }
+          var c = R.dayCell(key, st.days, idx, medsById);
+          var out = cellFn(c) || {};
+          if (out.fill) { fill(doc, out.fill); doc.rect(x, y, colW, rowH, 'FD'); } else doc.rect(x, y, colW, rowH);
+          if (out.text) {
+            doc.setFont('helvetica', 'bold'); doc.setFontSize(Math.min(7.5, rowH * 1.9)); ink(doc, out.ink || INK);
+            doc.text(out.text, x + colW / 2, y + rowH / 2 + 0.1, { align: 'center', baseline: 'middle' });
+          }
+          if (out.dots && out.dots.length) {
+            var r = Math.min(0.85, rowH * 0.2), gap = r * 2.5, n = Math.min(out.dots.length, Math.floor((colW - 1) / gap));
+            var sx = x + colW / 2 - (n - 1) * gap / 2;
+            for (var k = 0; k < n; k++) { fill(doc, out.dots[k]); doc.circle(sx + k * gap, y + rowH / 2, r, 'F'); }
+          }
+        });
+      }
+      // Resumen al pie
+      var ys = top + headH + 31 * rowH;
+      sumRows.forEach(function (row, j) {
+        var y = ys + j * sumH;
+        fill(doc, '#F6F4F0'); doc.rect(x0, y, labelW, sumH, 'FD');
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(6.5); ink(doc, INK);
+        doc.text(row.label, x0 + 1, y + sumH / 2, { baseline: 'middle', maxWidth: labelW - 1.5 });
+        months.forEach(function (mm, i) {
+          var x = x0 + labelW + i * colW;
+          fill(doc, '#F6F4F0'); doc.rect(x, y, colW, sumH, 'FD');
+          if (!sums[i].elapsed) return;
+          var v = row.value(sums[i]);
+          doc.setFont('helvetica', v.over ? 'bold' : 'normal'); doc.setFontSize(7.5); ink(doc, v.over ? RED : INK);
+          doc.text(String(v.t), x + colW / 2, y + sumH / 2, { align: 'center', baseline: 'middle' });
+        });
+      });
+      return { x0: x0, bottom: ys + sumRows.length * sumH };
+    }
+
+    function legend(items, y) {
+      var x = M;
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8);
+      items.forEach(function (it) {
+        if (it.fill) { fill(doc, it.fill); draw(doc, GRID); doc.rect(x, y - 2.6, 6, 3.6, 'FD'); }
+        if (it.dot) { fill(doc, it.dot); doc.circle(x + 1.5, y - 0.8, 1.1, 'F'); }
+        if (it.sym) { doc.setFont('helvetica', 'bold'); ink(doc, it.ink || INK); doc.text(it.sym, x + 3, y, { align: 'center' }); }
+        doc.setFont('helvetica', 'normal'); ink(doc, INK);
+        var tx = x + (it.fill ? 7.5 : it.dot ? 4 : 0);
+        doc.text(it.label, tx, y);
+        x = tx + doc.getTextWidth(it.label) + 6;
+      });
+    }
+    var painLegend = [
+      { fill: PAIN_FILL[0], label: 'Sin dolor' }, { fill: PAIN_FILL[1], sym: '1', ink: PAIN_INK[1], label: 'Leve' },
+      { fill: PAIN_FILL[2], sym: 'X', ink: PAIN_INK[2], label: 'Medio' }, { fill: PAIN_FILL[3], sym: 'XX', ink: PAIN_INK[3], label: 'Fuerte' },
+      { fill: '#FFFFFF', label: 'Sin apuntar' }
+    ];
+    function cnt(k) { return function (s) { return { t: s[k] }; }; }
+
+    if (o.pages.papel) {
+      header('Calendario: dolor, vómitos, mareo y triptanes', 'Cada casilla es un día. 1 leve · X medio · XX fuerte · V vómitos · M mareo · R triptán (según las tomas registradas).');
+      var g1 = grid(function (c) {
+        return { fill: c.pain != null ? PAIN_FILL[c.pain] : null, text: c.text, ink: c.pain != null ? PAIN_INK[c.pain] : INK };
+      }, [{ label: 'Dolor', value: cnt('painDays') }, { label: 'XX', value: cnt('fuerte') }, { label: 'R tomas', value: cnt('triptanDoses') }]);
+      legend(painLegend.concat([{ label: 'V vómitos · M mareo · R triptán' }]), g1.bottom + 6);
+    }
+
+    if (o.pages.med) {
+      header('Calendario de medicación', 'Un punto por cada toma registrada. Al pie: tomas (o días, según cómo cuenta su límite) en el mes natural.');
+      var g2 = grid(function (c) {
+        return { dots: c.doses.map(function (x) { var mm = medsById[x.medId]; return mm ? mm.color : '#888888'; }) };
+      }, meds.map(function (mm) {
+        return { label: mm.name.slice(0, 7), value: function (s) { var v = R.medMonthValue(mm, s); return { t: v.value + (v.limit ? '/' + v.limit : ''), over: v.over }; } };
+      }).concat([{ label: 'D. med', value: cnt('medDays') }]));
+      legend(meds.map(function (mm) {
+        var lim = mm.limit ? ' (máx. ' + mm.limit.count + ' ' + (mm.limit.unit === 'dias' ? 'días' : 'tomas') + ')' : '';
+        return { dot: mm.color, label: mm.name + lim };
+      }), g2.bottom + 6);
+    }
+
+    if (o.pages.dolor) {
+      header('Solo dolor', 'Intensidad del dolor de cada día, para ver de un vistazo los periodos buenos y malos.');
+      var g3 = grid(function (c) { return { fill: c.pain != null ? PAIN_FILL[c.pain] : null }; },
+        [{ label: 'Dolor', value: cnt('painDays') }, { label: 'X', value: cnt('medio') }, { label: 'XX', value: cnt('fuerte') }, { label: 'Sin ap.', value: cnt('sinApuntar') }]);
+      legend(painLegend, g3.bottom + 6);
+    }
+
+    if (o.pages.vm) {
+      header('Vómitos y mareo', 'Días con vómitos (V), mareo (M) o ambos.');
+      var g4 = grid(function (c) {
+        var k = c.vomit && c.dizzy ? 'vm' : c.vomit ? 'v' : c.dizzy ? 'm' : null;
+        return k ? { fill: VM[k][0], ink: VM[k][1], text: k === 'vm' ? 'V M' : k.toUpperCase() } : null;
+      }, [{ label: 'V días', value: cnt('vomit') }, { label: 'M días', value: cnt('dizzy') }]);
+      legend([{ fill: VM.v[0], sym: 'V', ink: VM.v[1], label: 'Vómitos' }, { fill: VM.m[0], sym: 'M', ink: VM.m[1], label: 'Mareo' },
+              { fill: VM.vm[0], sym: 'VM', ink: VM.vm[1], label: 'Ambos' }], g4.bottom + 6);
+    }
+
+    if (o.pages.resumen) {
+      header('Resumen por meses', 'Días del mes natural. En rojo, los meses que superan el límite de un medicamento.');
+      var cols = [{ h: 'Mes', w: 29 }, { h: 'Días con dolor', w: 17 }, { h: 'Leve (1)', w: 13 }, { h: 'Medio (X)', w: 13 },
+                  { h: 'Fuerte (XX)', w: 14 }, { h: 'Sin dolor', w: 13 }, { h: 'Sin apuntar', w: 14 }, { h: 'Vómitos (V)', w: 15 }, { h: 'Mareo (M)', w: 14 }];
+      meds.forEach(function (mm) {
+        cols.push({ h: mm.name + (mm.limit ? ' (' + (mm.limit.unit === 'dias' ? 'días' : 'tomas') + ', máx. ' + mm.limit.count + ')' : ' (tomas)'), w: 0, med: mm });
+      });
+      cols.push({ h: 'Días con medicación', w: 18 });
+      var fixed = cols.reduce(function (a, c) { return a + c.w; }, 0);
+      var medW = meds.length ? Math.max(16, (PW - 2 * M - fixed) / meds.length) : 0;
+      cols.forEach(function (c) { if (c.med) c.w = medW; });
+      var tw = cols.reduce(function (a, c) { return a + c.w; }, 0);
+      var scale = Math.min(1, (PW - 2 * M) / tw);
+      cols.forEach(function (c) { c.w *= scale; });
+      var y = M + 22, hh = 11, rh = 6;
+      doc.setLineWidth(0.15); draw(doc, GRID);
+      var x = M;
+      cols.forEach(function (c) {
+        fill(doc, '#F6F4F0'); doc.rect(x, y, c.w, hh, 'FD');
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(7); ink(doc, INK);
+        var lines = doc.splitTextToSize(c.h, c.w - 2).slice(0, 3);
+        doc.text(lines, x + c.w / 2, y + hh / 2 - (lines.length - 1) * 1.4, { align: 'center', baseline: 'middle' });
+        x += c.w;
+      });
+      y += hh;
+      var tot = { painDays: 0, leve: 0, medio: 0, fuerte: 0, sinDolor: 0, sinApuntar: 0, vomit: 0, dizzy: 0, medDays: 0 };
+      var totMed = {};
+      sums.forEach(function (s, i) {
+        var mm = months[i];
+        var vals = [MONTHS_LONG[mm.m] + ' ' + mm.y, s.painDays, s.leve, s.medio, s.fuerte, s.sinDolor, s.sinApuntar, s.vomit, s.dizzy];
+        Object.keys(tot).forEach(function (k) { tot[k] += s[k]; });
+        var medVals = meds.map(function (md) {
+          var v = R.medMonthValue(md, s); totMed[md.id] = (totMed[md.id] || 0) + v.value; return v;
+        });
+        x = M;
+        cols.forEach(function (c, j) {
+          var v, over = false;
+          if (j < 9) v = vals[j];
+          else if (c.med) { var mv = medVals[j - 9]; v = mv.value + (mv.limit ? '/' + mv.limit : ''); over = mv.over; }
+          else v = s.medDays;
+          if (!s.elapsed && j > 0) v = '';
+          doc.rect(x, y, c.w, rh);
+          doc.setFont('helvetica', j === 0 || over ? 'bold' : 'normal'); doc.setFontSize(8); ink(doc, over ? RED : INK);
+          doc.text(String(v), j === 0 ? x + 1.5 : x + c.w / 2, y + rh / 2, { align: j === 0 ? 'left' : 'center', baseline: 'middle' });
+          x += c.w;
+        });
+        y += rh;
+      });
+      // Totales
+      x = M;
+      var totVals = ['Total', tot.painDays, tot.leve, tot.medio, tot.fuerte, tot.sinDolor, tot.sinApuntar, tot.vomit, tot.dizzy];
+      cols.forEach(function (c, j) {
+        var v = j < 9 ? totVals[j] : c.med ? totMed[c.med.id] || 0 : tot.medDays;
+        fill(doc, '#F6F4F0'); doc.rect(x, y, c.w, rh, 'FD');
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(8); ink(doc, INK);
+        doc.text(String(v), j === 0 ? x + 1.5 : x + c.w / 2, y + rh / 2, { align: j === 0 ? 'left' : 'center', baseline: 'middle' });
+        x += c.w;
+      });
+      y += rh + 8;
+
+      // Pauta registrada en la app
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(10); ink(doc, INK);
+      doc.text('Medicación y límites configurados en la app', M, y); y += 5;
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
+      meds.forEach(function (mm) {
+        var parts = [];
+        if (mm.limit) parts.push('máx. ' + mm.limit.count + ' ' + (mm.limit.unit === 'dias' ? 'días con toma' : 'tomas') + (mm.limit.window === 'natural' ? ' por mes natural' : ' en 30 días'));
+        if (mm.maxPer24h) parts.push('máx. ' + mm.maxPer24h + ' en 24 h');
+        if (mm.minHours) parts.push(String(mm.minHours).replace('.', ',') + ' h entre tomas');
+        if (R.isTriptan(mm)) parts.push('triptán (R)');
+        fill(doc, mm.color); doc.circle(M + 1.2, y - 1, 1.1, 'F');
+        ink(doc, INK); doc.text(mm.name + (parts.length ? ': ' + parts.join(' · ') : ''), M + 4, y);
+        y += 4.6;
+      });
+      y += 4;
+
+      // Notas del periodo
+      var startKey = R.keyOf(months[0].y, months[0].m, 1);
+      var last = months[months.length - 1];
+      var endKey = R.keyOf(last.y, last.m, new Date(last.y, last.m + 1, 0).getDate());
+      var notes = [];
+      Object.keys(st.days).forEach(function (k) {
+        var dd = st.days[k];
+        if (k >= startKey && k <= endKey && dd.note) notes.push({ key: k, text: dd.note, by: dd.by });
+      });
+      st.doses.forEach(function (x) {
+        var k = R.dayKey(x.t);
+        if (k >= startKey && k <= endKey && x.note) {
+          var mm = medsById[x.medId];
+          notes.push({ key: k, text: (mm ? mm.name + ': ' : '') + x.note, by: x.by });
+        }
+      });
+      notes.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(10); ink(doc, INK);
+      doc.text('Notas', M, y); y += 5;
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
+      if (!notes.length) { ink(doc, MUTED); doc.text('No hay notas en este periodo.', M, y); }
+      notes.forEach(function (n) {
+        var line = fmtDate(R.keyToMs(n.key)) + '  ' + n.text + (n.by ? '  (' + n.by + ')' : '');
+        var wrapped = doc.splitTextToSize(line, PW - 2 * M);
+        if (y + wrapped.length * 4 > PH - M - 6) { header('Notas (continuación)'); y = M + 22; doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); }
+        ink(doc, INK); doc.text(wrapped, M, y); y += wrapped.length * 4;
+      });
+    }
+
+    // Pie en todas las páginas
+    var n = doc.getNumberOfPages();
+    for (var i = 1; i <= n; i++) {
+      doc.setPage(i);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); ink(doc, MUTED);
+      doc.text('Datos registrados por la paciente y su familia con la app Registro de migraña. No sustituyen la valoración médica.', M, PH - 5);
+      doc.text('Página ' + i + ' de ' + n, PW - M, PH - 5, { align: 'right' });
+    }
+    return doc.output('blob');
+  }
+
+  window.RegPDF = { build: build };
+})();

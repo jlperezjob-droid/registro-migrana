@@ -154,8 +154,101 @@
     return uniqueDays(list).length;
   }
 
+  /* ---------- Estado diario (dolor, vómitos, mareo) y resúmenes ---------- */
+
+  // Dolor: null sin apuntar · 0 sin dolor · 1 leve · 2 medio · 3 fuerte (como en el papel: 1 / X / XX)
+  var PAIN_SYMBOL = ['', '1', 'X', 'XX'];
+  var PAIN_LABEL = ['Sin dolor', 'Leve', 'Medio', 'Fuerte'];
+  var TRIPTAN_RE = /tript[aá]n|relpax|zomig|maxalt|imigran|almogran|naramig|frovatr/i;
+
+  function keyToMs(key) { var p = key.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]).getTime(); }
+  function keyOf(y, m, d) { return y + '-' + pad(m + 1) + '-' + pad(d); }
+
+  /** Un medicamento es triptán si se marcó así o, si no se ha dicho, por su nombre. */
+  function isTriptan(med) {
+    if (!med) return false;
+    if (med.triptan === true || med.triptan === false) return med.triptan;
+    return TRIPTAN_RE.test(med.name || '');
+  }
+
+  /** Tomas agrupadas por día (clave AAAA-MM-DD). */
+  function indexDoses(doses) {
+    var idx = {};
+    doses.forEach(function (d) { var k = dayKey(d.t); (idx[k] = idx[k] || []).push(d); });
+    Object.keys(idx).forEach(function (k) { idx[k].sort(function (a, b) { return a.t - b.t; }); });
+    return idx;
+  }
+
+  function byId(list) { var o = {}; list.forEach(function (x) { o[x.id] = x; }); return o; }
+
+  /** Lo que se pinta en una casilla del calendario para un día. */
+  function dayCell(key, days, idx, medsById) {
+    var st = days[key] || null;
+    var list = idx[key] || [];
+    var triptan = list.some(function (d) { return isTriptan(medsById[d.medId]); });
+    var pain = st && st.pain != null ? st.pain : null;
+    var parts = [];
+    if (pain > 0) parts.push(PAIN_SYMBOL[pain]);
+    if (st && st.vomit) parts.push('V');
+    if (st && st.dizzy) parts.push('M');
+    if (triptan) parts.push('R');
+    return {
+      key: key, pain: pain, vomit: !!(st && st.vomit), dizzy: !!(st && st.dizzy), triptan: triptan,
+      doses: list, note: (st && st.note) || '', text: parts.join(' '), status: st
+    };
+  }
+
+  /** Resumen de un mes natural hasta hoy (los días futuros no cuentan). */
+  function monthSummary(y, m, days, idx, meds, now) {
+    var medsById = byId(meds);
+    var nd = new Date(y, m + 1, 0).getDate();
+    var todayKey = dayKey(now);
+    var s = { year: y, month: m, elapsed: 0, painDays: 0, leve: 0, medio: 0, fuerte: 0, sinDolor: 0, sinApuntar: 0,
+              vomit: 0, dizzy: 0, medDays: 0, triptanDoses: 0, triptanDays: 0, perMed: {} };
+    for (var d = 1; d <= nd; d++) {
+      var key = keyOf(y, m, d);
+      if (key > todayKey) break;
+      s.elapsed++;
+      var c = dayCell(key, days, idx, medsById);
+      if (c.pain === null) s.sinApuntar++;
+      else if (c.pain === 0) s.sinDolor++;
+      else { s.painDays++; if (c.pain === 1) s.leve++; else if (c.pain === 2) s.medio++; else s.fuerte++; }
+      if (c.vomit) s.vomit++;
+      if (c.dizzy) s.dizzy++;
+      if (c.doses.length) s.medDays++;
+      if (c.triptan) s.triptanDays++;
+      var seen = {};
+      c.doses.forEach(function (dd) {
+        var pm = s.perMed[dd.medId] = s.perMed[dd.medId] || { doses: 0, days: 0 };
+        pm.doses++;
+        if (!seen[dd.medId]) { pm.days++; seen[dd.medId] = true; }
+        if (isTriptan(medsById[dd.medId])) s.triptanDoses++;
+      });
+    }
+    return s;
+  }
+
+  /** Valor de un medicamento en el resumen mensual, según cómo se cuenta su límite. */
+  function medMonthValue(med, summary) {
+    var pm = summary.perMed[med.id] || { doses: 0, days: 0 };
+    var unit = med.limit && med.limit.unit === 'dias' ? 'dias' : 'tomas';
+    var value = unit === 'dias' ? pm.days : pm.doses;
+    var limit = med.limit && med.limit.count > 0 ? med.limit.count : null;
+    return { value: value, unit: unit, limit: limit, over: limit !== null && value > limit };
+  }
+
+  /** Lista de meses [{y, m}] en orden: los `n` que acaban en (endY, endM). */
+  function monthsRange(endY, endM, n) {
+    var out = [];
+    for (var i = n - 1; i >= 0; i--) { var d = new Date(endY, endM - i, 1); out.push({ y: d.getFullYear(), m: d.getMonth() }); }
+    return out;
+  }
+
   var api = {
     HOUR: HOUR, DAY: DAY, WINDOW_DAYS: WINDOW_DAYS,
+    PAIN_SYMBOL: PAIN_SYMBOL, PAIN_LABEL: PAIN_LABEL,
+    keyToMs: keyToMs, keyOf: keyOf, isTriptan: isTriptan, indexDoses: indexDoses, byId: byId,
+    dayCell: dayCell, monthSummary: monthSummary, medMonthValue: medMonthValue, monthsRange: monthsRange,
     startOfDay: startOfDay, addDays: addDays, startOfMonth: startOfMonth, startOfNextMonth: startOfNextMonth,
     daysBetween: daysBetween, dayKey: dayKey, pad: pad,
     periodStart: periodStart, periodDays: periodDays,

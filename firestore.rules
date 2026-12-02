@@ -1,0 +1,61 @@
+// Reglas de acceso de Firestore. Son fijas: no llevan emails; quién entra se decide desde la app
+// (crear familia, pedir entrar con código y aprobación de un administrador).
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function famPath(fid) { return /databases/$(database)/documents/familias/$(fid); }
+    function isMember(fid) { return signedIn() && request.auth.uid in get(famPath(fid)).data.miembros; }
+    function isAdmin(fid) { return signedIn() && request.auth.uid in get(famPath(fid)).data.admins; }
+    function isAdminAfter(fid) { return signedIn() && request.auth.uid in getAfter(famPath(fid)).data.admins; }
+
+    // Perfil de cada persona (familia a la que pertenece, consentimiento): solo lo ve y lo cambia ella
+    match /usuarios/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Códigos para pedir entrar: se consultan uno a uno si se conoce el código (no se pueden listar)
+    match /codigos/{codigo} {
+      allow get: if signedIn();
+      allow create: if isAdminAfter(request.resource.data.familia);
+      allow delete: if isAdmin(resource.data.familia);
+    }
+
+    match /familias/{fid} {
+      allow get: if signedIn() && request.auth.uid in resource.data.miembros;
+      // Cualquiera puede crear una familia, siendo su único miembro y administrador
+      allow create: if signedIn()
+        && request.resource.data.admins == [request.auth.uid]
+        && request.resource.data.miembros == [request.auth.uid];
+      // Los administradores gestionan la familia; siempre queda al menos uno y todos son miembros
+      allow update: if signedIn() && request.auth.uid in resource.data.admins
+        && request.resource.data.admins.size() > 0
+        && request.resource.data.miembros.hasAll(request.resource.data.admins);
+      // Cualquier miembro puede cambiar su propio nombre
+      allow update: if signedIn() && request.auth.uid in resource.data.miembros
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['perfiles'])
+        && request.resource.data.perfiles.diff(resource.data.perfiles).affectedKeys().hasOnly([request.auth.uid]);
+      // Cualquier miembro puede salir de la familia (solo se quita a sí mismo)
+      allow update: if signedIn() && request.auth.uid in resource.data.miembros
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['miembros', 'admins', 'perfiles'])
+        && request.resource.data.miembros == resource.data.miembros.removeAll([request.auth.uid])
+        && request.resource.data.admins == resource.data.admins.removeAll([request.auth.uid])
+        && request.resource.data.admins.size() > 0;
+      allow delete: if signedIn() && request.auth.uid in resource.data.admins;
+
+      // Solicitudes para entrar: las crea quien pide entrar y las resuelve un administrador
+      match /solicitudes/{uid} {
+        allow create: if signedIn() && request.auth.uid == uid && request.resource.data.estado == 'pendiente';
+        allow get: if signedIn() && (request.auth.uid == uid || isMember(fid));
+        allow list: if isMember(fid);
+        allow update: if isAdmin(fid);
+        allow delete: if signedIn() && (request.auth.uid == uid || isAdmin(fid));
+      }
+
+      // Datos del registro: solo los miembros de la familia
+      match /{coleccion}/{id} {
+        allow read, write: if coleccion in ['meds', 'doses', 'days', 'config'] && isMember(fid);
+      }
+    }
+  }
+}

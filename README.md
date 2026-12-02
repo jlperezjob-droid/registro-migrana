@@ -5,8 +5,11 @@ App web para el móvil (PWA) que lleva la cuenta de la medicación para la migra
 - **Cuántas tomas quedan** de cada medicamento en el periodo (p. ej. 6 de 10 triptanes).
 - **Cuándo se puede tomar la siguiente** si se ha llegado al límite, o si hay que esperar unas horas entre tomas.
 - **Historial** en calendario, con intensidad del dolor y notas opcionales; se puede corregir o borrar cualquier toma.
-- **Exportar para el médico** (CSV que abre Excel) y **copia de seguridad** (JSON) para no perder los datos.
-- Funciona **sin conexión** y los datos **se quedan solo en el móvil** (no hay servidor ni cuentas).
+- **Estado del día** como en el papel: dolor sin dolor / 1 / X / XX, vómitos (V), mareo (M) y R automática al tomar un triptán.
+- **Historial** por mes (igual que siempre) o por año (12 meses × 31 días), con filtros: medicación, todo, dolor, vómitos/mareo.
+- **Informe PDF para el neurólogo**: calendario como el papel, medicación, solo dolor, vómitos y mareo, y resumen mensual con límites y notas.
+- **Compartido con la familia** (opcional, con Firebase): cada uno entra con su email; lo que apunta uno lo ven los demás y queda registrado quién lo apuntó.
+- Funciona **sin conexión**. Sin Firebase configurado, los datos se quedan solo en el móvil.
 
 ## Qué se puede configurar por medicamento
 
@@ -18,11 +21,10 @@ App web para el móvil (PWA) que lleva la cuenta de la medicación para la migra
 | Máx. en 24 h | opcional |
 | Horas mínimas entre tomas | opcional |
 
-La configuración inicial de medicamentos está en la función `seed()` de `index.html` y solo se aplica
-la primera vez que se abre la app en un móvil. Después se cambia desde **Ajustes**.
+Cada familia (o cada móvil sin cuenta) empieza sin medicamentos y los añade desde **Ajustes**.
 Los periodos de «30 días móviles» son la opción más prudente frente al mes natural.
 
-## Publicarla gratis con GitHub Pages
+## Publicarla en GitHub Pages (dirección antigua)
 
 1. Crea un repositorio en GitHub (por ejemplo `registro-migrana`) y sube estos archivos a la rama `main`.
    El repositorio puede ser público: solo contiene el código, los datos de las tomas nunca salen del móvil.
@@ -38,6 +40,26 @@ Los periodos de «30 días móviles» son la opción más prudente frente al mes
 
 Después funciona sin internet.
 
+## Compartir con la familia (Firebase)
+
+- Cada persona entra con su cuenta de Google y **crea una familia** (pasa a ser administradora) o **pide entrar** con el
+  código de 6 caracteres de otra familia. Un administrador acepta o rechaza las solicitudes, puede quitar miembros,
+  nombrar otros administradores y cambiar el código.
+- Antes de subir datos se pide **consentimiento explícito** (datos de salud). Política: `privacidad.html`; aviso legal: `aviso-legal.html`.
+- Las reglas de acceso (`firestore.rules`) son fijas y no contienen emails: solo los miembros de una familia leen y escriben sus datos.
+- Sin cuenta, la app funciona igual y los datos se quedan en el móvil.
+
+Dirección oficial: **https://registro-migrana.firebaseapp.com** (Firebase Hosting; así el acceso con Google funciona
+también en iPhone con la app instalada). La copia de GitHub Pages muestra un aviso con la nueva dirección.
+
+Publicar cambios (con Firebase CLI y sesión iniciada con `firebase login`):
+
+```
+firebase deploy --only firestore:rules,hosting --project registro-migrana
+```
+
+Se sincronizan el año actual y el anterior. Firebase guarda una copia en el móvil, así que se puede apuntar sin cobertura.
+
 ## Copias de seguridad
 
 Los datos viven en el almacenamiento del navegador del móvil. Si se borran los datos del navegador,
@@ -47,7 +69,9 @@ La app avisa en «Hoy» si pasan más de 30 días sin copia.
 
 ## Desarrollo
 
-- `logic.js`: cálculo de límites (sin DOM). `index.html`: interfaz. `sw.js`: funcionamiento sin conexión.
+- `logic.js`: cálculos (límites, estado del día, resúmenes), sin DOM. `app.js`: interfaz. `sync.js`: Firebase (familias). `pdf.js`: informe.
+- `firestore.rules`, `firebase.json`, `.firebaserc`: reglas de acceso y alojamiento en Firebase.
+  `index.html`: estructura y estilos. `sw.js`: funcionamiento sin conexión. `vendor/`: Firebase y jsPDF.
 - Probar en local: `python -m http.server 8000` y abrir `http://localhost:8000`.
 - Pruebas de la lógica: `node --test tests/logic.test.js`
 - Al publicar cambios, el móvil los recibe la segunda vez que abre la app con conexión.

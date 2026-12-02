@@ -127,3 +127,62 @@ test('días con alguna medicación en los últimos 30 días', () => {
   const doses = [dose('a', at(11, 20, 9)), dose('b', at(11, 20, 18)), dose('a', at(11, 22)), dose('a', at(10, 1))];
   assert.equal(R.daysWithMedication(doses, at(11, 23)), 2);
 });
+
+/* ---------- Estado diario y resúmenes ---------- */
+const meds3 = [
+  { id: 'z', name: 'Zolmitriptán 5 mg', limit: { count: 10, unit: 'tomas', window: 'movil' } },
+  { id: 'a', name: 'Antalgin (naproxeno)', limit: { count: 15, unit: 'dias', window: 'movil' } },
+  { id: 'm', name: 'Metoclopramida (10 ml)', limit: null }
+];
+
+test('triptán por nombre o por marca explícita', () => {
+  assert.equal(R.isTriptan({ name: 'Zolmitriptán 5 mg' }), true);
+  assert.equal(R.isTriptan({ name: 'Relpax 40' }), true);
+  assert.equal(R.isTriptan({ name: 'Antalgin' }), false);
+  assert.equal(R.isTriptan({ name: 'Antalgin', triptan: true }), true);
+  assert.equal(R.isTriptan({ name: 'Zolmitriptán', triptan: false }), false);
+});
+
+test('casilla del día con los símbolos del papel', () => {
+  const days = { '2026-11-10': { pain: 3, vomit: true, dizzy: false }, '2026-11-11': { pain: 0 } };
+  const idx = R.indexDoses([dose('z', at(11, 10, 9)), dose('a', at(11, 10, 10))]);
+  const c = R.dayCell('2026-11-10', days, idx, R.byId(meds3));
+  assert.equal(c.text, 'XX V R');
+  assert.equal(c.doses.length, 2);
+  assert.equal(R.dayCell('2026-11-11', days, idx, R.byId(meds3)).text, '');
+  assert.equal(R.dayCell('2026-11-11', days, idx, R.byId(meds3)).pain, 0);
+  assert.equal(R.dayCell('2026-11-12', days, idx, R.byId(meds3)).pain, null);
+});
+
+test('resumen mensual: dolor, vómitos, mareo y medicación frente a límites', () => {
+  const days = {};
+  for (let d = 1; d <= 20; d++) days[R.keyOf(2026, 10, d)] = { pain: d % 4, vomit: d % 5 === 0, dizzy: d % 7 === 0 };
+  const doses = [];
+  for (let d = 1; d <= 18; d++) doses.push(dose('a', at(11, d, 10)));
+  for (let d = 1; d <= 6; d++) { doses.push(dose('z', at(11, d, 9))); doses.push(dose('z', at(11, d, 15))); }
+  const s = R.monthSummary(2026, 10, days, R.indexDoses(doses), meds3, at(11, 30, 23));
+  assert.equal(s.elapsed, 30);
+  assert.equal(s.sinApuntar, 10);
+  assert.equal(s.sinDolor, 5);
+  assert.equal(s.painDays, 15);
+  assert.equal(s.fuerte, 5);
+  assert.equal(s.vomit, 4);
+  assert.equal(s.dizzy, 2);
+  assert.equal(s.triptanDoses, 12);
+  assert.equal(s.triptanDays, 6);
+  const z = R.medMonthValue(meds3[0], s), a = R.medMonthValue(meds3[1], s), m = R.medMonthValue(meds3[2], s);
+  assert.deepEqual([z.value, z.limit, z.over], [12, 10, true]);
+  assert.deepEqual([a.value, a.unit, a.over], [18, 'dias', true]);
+  assert.deepEqual([m.value, m.limit, m.over], [0, null, false]);
+});
+
+test('el resumen del mes en curso no cuenta días futuros', () => {
+  const s = R.monthSummary(2026, 11, {}, {}, meds3, at(12, 2, 11));
+  assert.equal(s.elapsed, 2);
+  assert.equal(s.sinApuntar, 2);
+});
+
+test('rango de meses que cruza de año', () => {
+  const r = R.monthsRange(2026, 1, 3);
+  assert.deepEqual(r, [{ y: 2025, m: 11 }, { y: 2026, m: 0 }, { y: 2026, m: 1 }]);
+});
