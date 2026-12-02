@@ -93,11 +93,14 @@ async function start() {
       });
     },
     signIn: (email, pass) => signInWithEmailAndPassword(auth, email, pass),
-    // Google: ventana emergente en navegadores y Android; redirección en iPhone con la app instalada
+    // Google: con la app instalada (Android o iPhone) se va a Google en la misma pantalla y se vuelve
+    // (redirección); en el navegador, ventana emergente.
     async signInGoogle() {
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
-      if (window.navigator.standalone === true) return signInWithRedirect(auth, provider);
+      const installed = window.navigator.standalone === true ||
+        (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+      if (installed) return signInWithRedirect(auth, provider);
       try {
         return await signInWithPopup(auth, provider);
       } catch (e) {

@@ -1371,6 +1371,11 @@
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
   // Funcionamiento sin conexión
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    // Cuando se publica una versión nueva, se aplica al momento (se recarga una vez)
+    var hadController = !!navigator.serviceWorker.controller, reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (hadController && !reloading && !sheet.open) { reloading = true; location.reload(); }
+    });
     navigator.serviceWorker.register('sw.js').catch(function () {});
   }
 })();

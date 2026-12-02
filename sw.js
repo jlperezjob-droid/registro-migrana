@@ -1,7 +1,7 @@
 /* Service worker: la app funciona sin conexión.
  * Estrategia: responde desde la caché al instante y actualiza la caché en segundo plano,
  * así una versión nueva se ve la siguiente vez que se abre la app. */
-var CACHE = 'regmed-v4';
+var CACHE = 'regmed-v5';
 var ASSETS = [
   './', './index.html', './logic.js', './app.js', './sync.js', './pdf.js', './firebase-config.js',
   './vendor/firebase.js', './vendor/jspdf.umd.min.js', './manifest.webmanifest', './privacidad.html', './aviso-legal.html',
