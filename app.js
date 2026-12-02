@@ -2,7 +2,7 @@
   'use strict';
   var R = window.RegMed;
   var KEY = 'regmed.v1';
-  var APP_VERSION = '2.0.0';
+  var APP_VERSION = '2.1.0';
   var COLORS = ['#6cc4b8', '#e3b14f', '#9b8cf0', '#e2706b', '#6aa8e8', '#d98ad0', '#9bc46c'];
 
   var view = document.getElementById('view');
