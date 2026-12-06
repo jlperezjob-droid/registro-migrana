@@ -2,7 +2,7 @@
   'use strict';
   var R = window.RegMed;
   var KEY = 'regmed.v1';
-  var APP_VERSION = '2.1.0';
+  var APP_VERSION = '2.2.0';
   var COLORS = ['#6cc4b8', '#e3b14f', '#9b8cf0', '#e2706b', '#6aa8e8', '#d98ad0', '#9bc46c'];
 
   var view = document.getElementById('view');
@@ -209,7 +209,7 @@
       '<button data-act="st-dizzy" data-day="' + key + '" aria-pressed="' + c.dizzy + '"><b>M</b> Mareo</button></div>';
     var trip = c.doses.filter(function (x) { return R.isTriptan(med(x.medId)); });
     if (trip.length) {
-      h += '<p class="meta dc-r"><b>R</b> ' + trip.map(function (x) { return esc(med(x.medId).name) + ' a las ' + fmtTime(x.t); }).join(', ') + '</p>';
+      h += '<p class="meta dc-r"><b>T</b> ' + trip.map(function (x) { return esc(med(x.medId).name) + ' a las ' + fmtTime(x.t); }).join(', ') + '</p>';
     }
     h += '<div class="dc-foot">' +
       (c.text || c.pain === 0 ? '<span class="cellchip ' + painClass(c) + '">' + (c.text || 'Sin dolor') + '</span>' : '<span class="meta">Sin apuntar</span>') +
@@ -441,7 +441,7 @@
         '<label><span class="lbl">Máx. tomas en 24 h <span class="muted">(opcional)</span></span><input type="number" name="max24" min="1" max="20" inputmode="numeric" value="' + (m && m.maxPer24h ? m.maxPer24h : '') + '"></label>' +
         '<label><span class="lbl">Horas entre tomas <span class="muted">(opcional)</span></span><input type="number" name="minH" min="0.5" max="72" step="0.5" inputmode="decimal" value="' + (m && m.minHours ? m.minHours : '') + '"></label>' +
       '</div>' +
-      '<label class="check"><input type="checkbox" name="triptan"' + (m ? (R.isTriptan(m) ? ' checked' : '') : '') + '> Es un triptán (marca la R en el calendario)</label>' +
+      '<label class="check"><input type="checkbox" name="triptan"' + (m ? (R.isTriptan(m) ? ' checked' : '') : '') + '> Es un triptán (marca la T en el calendario)</label>' +
       '<p class="hint">Pon los límites que le haya indicado su médico o el prospecto. La app solo lleva la cuenta.</p>' +
       '<p class="err" hidden></p>' +
       '<div class="sheet-actions"><button type="button" class="btn primary" data-s="save">Guardar</button>' +
@@ -484,7 +484,7 @@
       function (root) {
         var cb = root.querySelector('[name=hasLimit]');
         cb.addEventListener('change', function () { root.querySelector('.limit-fields').hidden = !cb.checked; });
-        // Si el nombre parece un triptán, marcar la R automáticamente (salvo que se haya tocado la casilla)
+        // Si el nombre parece un triptán, marcar la T automáticamente (salvo que se haya tocado la casilla)
         var tp = root.querySelector('[name=triptan]'), touched = !!m;
         tp.addEventListener('change', function () { touched = true; });
         root.querySelector('[name=name]').addEventListener('input', function (e) {
@@ -576,7 +576,7 @@
     }
     if (f === 'vm') return '<p class="legend"><span><i class="lg pv"></i>V vómitos</span><span><i class="lg pm"></i>M mareo</span><span><i class="lg pvm"></i>Ambos</span></p>';
     return '<p class="legend"><span><i class="lg p0"></i>Sin dolor</span><span><i class="lg p1"></i>1 leve</span><span><i class="lg p2"></i>X medio</span><span><i class="lg p3"></i>XX fuerte</span>' +
-           (f === 'todo' ? '<span>V vómitos · M mareo · R triptán</span>' : '') + '</p>';
+           (f === 'todo' ? '<span>V vómitos · M mareo · T triptán</span>' : '') + '</p>';
   }
 
   function yearView(f, idx, medsById, now) {
@@ -618,7 +618,7 @@
     } else if (f === 'dolor') {
       rows = [['Dolor', function (s) { return { t: s.painDays }; }], ['X', function (s) { return { t: s.medio }; }], ['XX', function (s) { return { t: s.fuerte }; }]];
     } else {
-      rows = [['Dolor', function (s) { return { t: s.painDays }; }], ['XX', function (s) { return { t: s.fuerte }; }], ['R', function (s) { return { t: s.triptanDoses }; }]];
+      rows = [['Dolor', function (s) { return { t: s.painDays }; }], ['XX', function (s) { return { t: s.fuerte }; }], ['T', function (s) { return { t: s.triptanDoses }; }]];
     }
     rows.forEach(function (rw) {
       h += '<tr class="sum"><td class="d" title="' + esc(rw[0]) + '">' + esc(rw[0]) + '</td>';
@@ -671,7 +671,7 @@
     var act = activeMeds();
     if (!act.length) h += '<p class="meta">No hay medicamentos activos.</p>';
     act.forEach(function (m) {
-      h += '<div class="item" style="--c:' + esc(m.color) + '"><span class="dot"></span><span class="txt"><b>' + esc(m.name) + (R.isTriptan(m) ? ' · R' : '') + '</b><span>' +
+      h += '<div class="item" style="--c:' + esc(m.color) + '"><span class="dot"></span><span class="txt"><b>' + esc(m.name) + (R.isTriptan(m) ? ' · T' : '') + '</b><span>' +
            esc(limitText(m)) + '</span></span><button class="btn ghost small" data-act="edit-med" data-id="' + m.id + '">Editar</button></div>';
     });
     h += '<button class="btn soft block" data-act="add-med">+ Añadir medicamento</button></div>';

@@ -147,7 +147,7 @@ test('casilla del día con los símbolos del papel', () => {
   const days = { '2026-11-10': { pain: 3, vomit: true, dizzy: false }, '2026-11-11': { pain: 0 } };
   const idx = R.indexDoses([dose('z', at(11, 10, 9)), dose('a', at(11, 10, 10))]);
   const c = R.dayCell('2026-11-10', days, idx, R.byId(meds3));
-  assert.equal(c.text, 'XX V R');
+  assert.equal(c.text, 'XX V T');
   assert.equal(c.doses.length, 2);
   assert.equal(R.dayCell('2026-11-11', days, idx, R.byId(meds3)).text, '');
   assert.equal(R.dayCell('2026-11-11', days, idx, R.byId(meds3)).pain, 0);

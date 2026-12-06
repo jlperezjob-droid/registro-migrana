@@ -131,11 +131,11 @@
     function cnt(k) { return function (s) { return { t: s[k] }; }; }
 
     if (o.pages.papel) {
-      header('Calendario: dolor, vómitos, mareo y triptanes', 'Cada casilla es un día. 1 leve · X medio · XX fuerte · V vómitos · M mareo · R triptán (según las tomas registradas).');
+      header('Calendario: dolor, vómitos, mareo y triptanes', 'Cada casilla es un día. 1 leve · X medio · XX fuerte · V vómitos · M mareo · T triptán (según las tomas registradas).');
       var g1 = grid(function (c) {
         return { fill: c.pain != null ? PAIN_FILL[c.pain] : null, text: c.text, ink: c.pain != null ? PAIN_INK[c.pain] : INK };
-      }, [{ label: 'Dolor', value: cnt('painDays') }, { label: 'XX', value: cnt('fuerte') }, { label: 'R tomas', value: cnt('triptanDoses') }]);
-      legend(painLegend.concat([{ label: 'V vómitos · M mareo · R triptán' }]), g1.bottom + 6);
+      }, [{ label: 'Dolor', value: cnt('painDays') }, { label: 'XX', value: cnt('fuerte') }, { label: 'T tomas', value: cnt('triptanDoses') }]);
+      legend(painLegend.concat([{ label: 'V vómitos · M mareo · T triptán' }]), g1.bottom + 6);
     }
 
     if (o.pages.med) {
@@ -237,7 +237,7 @@
         if (mm.limit) parts.push('máx. ' + mm.limit.count + ' ' + (mm.limit.unit === 'dias' ? 'días con toma' : 'tomas') + (mm.limit.window === 'natural' ? ' por mes natural' : ' en 30 días'));
         if (mm.maxPer24h) parts.push('máx. ' + mm.maxPer24h + ' en 24 h');
         if (mm.minHours) parts.push(String(mm.minHours).replace('.', ',') + ' h entre tomas');
-        if (R.isTriptan(mm)) parts.push('triptán (R)');
+        if (R.isTriptan(mm)) parts.push('triptán (T)');
         fill(doc, mm.color); doc.circle(M + 1.2, y - 1, 1.1, 'F');
         ink(doc, INK); doc.text(mm.name + (parts.length ? ': ' + parts.join(' · ') : ''), M + 4, y);
         y += 4.6;

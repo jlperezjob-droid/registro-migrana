@@ -5,7 +5,7 @@ App web para el móvil (PWA) que lleva la cuenta de la medicación para la migra
 - **Cuántas tomas quedan** de cada medicamento en el periodo (p. ej. 6 de 10 triptanes).
 - **Cuándo se puede tomar la siguiente** si se ha llegado al límite, o si hay que esperar unas horas entre tomas.
 - **Historial** en calendario, con intensidad del dolor y notas opcionales; se puede corregir o borrar cualquier toma.
-- **Estado del día** como en el papel: dolor sin dolor / 1 / X / XX, vómitos (V), mareo (M) y R automática al tomar un triptán.
+- **Estado del día** como en el papel: dolor sin dolor / 1 / X / XX, vómitos (V), mareo (M) y T automática al tomar un triptán.
 - **Historial** por mes (igual que siempre) o por año (12 meses × 31 días), con filtros: medicación, todo, dolor, vómitos/mareo.
 - **Informe PDF para el neurólogo**: calendario como el papel, medicación, solo dolor, vómitos y mareo, y resumen mensual con límites y notas.
 - **Compartido con la familia** (opcional, con Firebase): cada uno entra con su email; lo que apunta uno lo ven los demás y queda registrado quién lo apuntó.

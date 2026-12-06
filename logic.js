@@ -191,7 +191,7 @@
     if (pain > 0) parts.push(PAIN_SYMBOL[pain]);
     if (st && st.vomit) parts.push('V');
     if (st && st.dizzy) parts.push('M');
-    if (triptan) parts.push('R');
+    if (triptan) parts.push('T');
     return {
       key: key, pain: pain, vomit: !!(st && st.vomit), dizzy: !!(st && st.dizzy), triptan: triptan,
       doses: list, note: (st && st.note) || '', text: parts.join(' '), status: st
