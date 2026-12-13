@@ -186,3 +186,72 @@ test('rango de meses que cruza de año', () => {
   const r = R.monthsRange(2026, 1, 3);
   assert.deepEqual(r, [{ y: 2025, m: 11 }, { y: 2026, m: 0 }, { y: 2026, m: 1 }]);
 });
+
+/* ---------- Regla y migraña ---------- */
+const reg = (days, y, m, d, n) => { for (let i = 0; i < n; i++) { const k = R.dayKey(new Date(y, m - 1, d + i).getTime()); days[k] = Object.assign(days[k] || {}, { period: true }); } };
+
+test('la regla añade la R a la casilla', () => {
+  const days = { '2026-11-13': { pain: 3, period: true } };
+  assert.equal(R.dayCell('2026-11-13', days, {}, {}).text, 'XX R');
+});
+
+test('inicios de regla: un hueco de un día no parte la regla; 10 días sin regla empiezan ciclo nuevo', () => {
+  const days = {};
+  reg(days, 2026, 9, 18, 3); reg(days, 2026, 9, 22, 2);   // 18-20 y 22-23 sep: misma regla (falta el 21)
+  reg(days, 2026, 10, 16, 4); reg(days, 2026, 11, 13, 5);
+  const runs = R.periodRuns(days);
+  assert.equal(runs.length, 3);
+  assert.equal(runs[0].days, 5);
+  assert.equal(R.dayKey(runs[0].start), '2026-09-18');
+  assert.equal(R.dayKey(runs[2].start), '2026-11-13');
+});
+
+test('ventana −2 a +3 sin día 0, ciclo medio y próxima estimada', () => {
+  const days = {};
+  reg(days, 2026, 9, 18, 5); reg(days, 2026, 10, 16, 4); reg(days, 2026, 11, 13, 5);
+  assert.equal(R.cycleDayOf(new Date(2026, 10, 11).getTime(), new Date(2026, 10, 13).getTime()), -2);
+  assert.equal(R.cycleDayOf(new Date(2026, 10, 13).getTime(), new Date(2026, 10, 13).getTime()), 1);
+  assert.equal(R.cycleDayOf(new Date(2026, 10, 15).getTime(), new Date(2026, 10, 13).getTime()), 3);
+  const st = R.periodStatus(days, at(11, 14));
+  assert.equal(st.inPeriod.dayN, 2);
+  assert.equal(st.window.k, 2);
+  assert.equal(st.avgCycle, 28);
+  assert.equal(R.dayKey(st.next), '2026-12-11');
+  assert.equal(R.periodStatus(days, at(11, 16)).window, null);           // día +4: fuera de la ventana
+  assert.equal(R.periodStatus(days, at(11, 11)).window.k, -2);
+});
+
+test('si falta una regla por apuntar, ese intervalo no cuenta para el ciclo medio', () => {
+  const days = {};
+  reg(days, 2026, 8, 21, 4); reg(days, 2026, 9, 18, 4); reg(days, 2026, 11, 13, 4);  // falta la de octubre
+  assert.equal(R.periodStatus(days, at(11, 20)).avgCycle, 28);
+});
+
+test('análisis: dolor dentro y fuera de la ventana, ciclos y perfil', () => {
+  const days = {};
+  for (let d = 1; d <= 30; d++) days[R.keyOf(2026, 10, d)] = { pain: 1 };        // noviembre: leve todos los días
+  [11, 12, 13, 14, 15].forEach((d) => { days[R.keyOf(2026, 10, d)].pain = 3; });  // fuerte en la ventana
+  [20, 25].forEach((d) => { days[R.keyOf(2026, 10, d)].pain = 2; });              // dos días medios fuera
+  reg(days, 2026, 11, 13, 5);
+  const idx = R.indexDoses([dose('z', at(11, 12, 9)), dose('a', at(11, 12, 10))]);
+  const a = R.periodAnalysis(days, idx, meds3, '2026-11-01', '2026-11-30', at(11, 30, 23));
+  assert.equal(a.runs.length, 1);
+  assert.deepEqual(a.inside, { days: 5, pain: 5, heavy: 5 });
+  assert.deepEqual(a.outside, { days: 25, pain: 25, heavy: 2 });
+  assert.equal(a.cycles[0].windowHeavy, 5);
+  assert.equal(a.cycles[0].windowTriptan, 1);
+  assert.equal(a.cyclesWithHeavy, 1);
+  const p = (k) => a.profile.find((x) => x.k === k);
+  assert.deepEqual([p(-2).heavy, p(3).heavy, p(4).heavy], [1, 1, 0]);
+});
+
+test('regla prevista y no apuntada: se muestra como retraso unos días', () => {
+  const days = {};
+  reg(days, 2026, 10, 16, 4); reg(days, 2026, 11, 13, 5);
+  const st = R.periodStatus(days, at(12, 13));
+  assert.equal(R.dayKey(st.next), '2026-12-11');
+  assert.equal(st.late, 2);
+  const lejos = R.periodStatus(days, at(12, 25));
+  assert.equal(R.dayKey(lejos.next), '2027-01-08');
+  assert.equal(lejos.late, undefined);
+});

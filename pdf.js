@@ -36,6 +36,15 @@
     var rangeText = MONTHS[months[0].m] + ' ' + months[0].y + ' – ' + MONTHS[months[months.length - 1].m] + ' ' + months[months.length - 1].y;
     var periodText = /^Año/.test(o.periodLabel || '') ? o.periodLabel : (o.periodLabel ? o.periodLabel + ' (' + rangeText + ')' : rangeText);
     var pageNo = 0;
+    var REG = '#D63A3A', WIN = '#C2417A';
+    var winKeys = o.trackPeriod ? R.windowKeys(R.periodRuns(st.days)) : {};
+    function periodMarks(c, out) {
+      if (!o.trackPeriod) return out;
+      out = out || {};
+      if (c.period) out.reg = true;
+      if (winKeys[c.key]) out.win = true;
+      return out;
+    }
 
     function header(title, subtitle) {
       if (pageNo++) doc.addPage('a4', 'landscape');
@@ -84,6 +93,12 @@
             doc.setFont('helvetica', 'bold'); doc.setFontSize(Math.min(7.5, rowH * 1.9)); ink(doc, out.ink || INK);
             doc.text(out.text, x + colW / 2, y + rowH / 2 + 0.1, { align: 'center', baseline: 'middle' });
           }
+          if (out.reg) { fill(doc, REG); doc.rect(x + 0.8, y + rowH - 1.05, colW - 1.6, 0.75, 'F'); }
+          if (out.win) {
+            draw(doc, WIN); doc.setLineWidth(0.35); doc.setLineDashPattern([0.7, 0.5], 0);
+            doc.rect(x + 0.35, y + 0.35, colW - 0.7, rowH - 0.7);
+            doc.setLineDashPattern([], 0); doc.setLineWidth(0.15); draw(doc, GRID);
+          }
           if (out.dots && out.dots.length) {
             var r = Math.min(0.85, rowH * 0.2), gap = r * 2.5, n = Math.min(out.dots.length, Math.floor((colW - 1) / gap));
             var sx = x + colW / 2 - (n - 1) * gap / 2;
@@ -116,9 +131,14 @@
       items.forEach(function (it) {
         if (it.fill) { fill(doc, it.fill); draw(doc, GRID); doc.rect(x, y - 2.6, 6, 3.6, 'FD'); }
         if (it.dot) { fill(doc, it.dot); doc.circle(x + 1.5, y - 0.8, 1.1, 'F'); }
+        if (it.bar) { fill(doc, it.bar); doc.rect(x, y - 1.3, 6, 0.9, 'F'); }
+        if (it.dash) {
+          draw(doc, it.dash); doc.setLineWidth(0.35); doc.setLineDashPattern([0.7, 0.5], 0);
+          doc.rect(x, y - 2.6, 6, 3.6); doc.setLineDashPattern([], 0); doc.setLineWidth(0.15); draw(doc, GRID);
+        }
         if (it.sym) { doc.setFont('helvetica', 'bold'); ink(doc, it.ink || INK); doc.text(it.sym, x + 3, y, { align: 'center' }); }
         doc.setFont('helvetica', 'normal'); ink(doc, INK);
-        var tx = x + (it.fill ? 7.5 : it.dot ? 4 : 0);
+        var tx = x + (it.fill || it.bar || it.dash ? 7.5 : it.dot ? 4 : 0);
         doc.text(it.label, tx, y);
         x = tx + doc.getTextWidth(it.label) + 6;
       });
@@ -129,13 +149,16 @@
       { fill: '#FFFFFF', label: 'Sin apuntar' }
     ];
     function cnt(k) { return function (s) { return { t: s[k] }; }; }
+    var periodLegend = o.trackPeriod ? [{ bar: REG, label: 'Regla' }, { dash: WIN, label: 'Ventana -2 a +3' }] : [];
+    var periodRow = o.trackPeriod ? [{ label: 'Regla', value: cnt('period') }] : [];
 
     if (o.pages.papel) {
-      header('Calendario: dolor, vómitos, mareo y triptanes', 'Cada casilla es un día. 1 leve · X medio · XX fuerte · V vómitos · M mareo · T triptán (según las tomas registradas).');
+      header('Calendario: dolor, vómitos, mareo' + (o.trackPeriod ? ', triptanes y regla' : ' y triptanes'),
+        'Cada casilla es un día. 1 leve · X medio · XX fuerte · V vómitos · M mareo · T triptán (según las tomas registradas)' + (o.trackPeriod ? ' · R regla.' : '.'));
       var g1 = grid(function (c) {
-        return { fill: c.pain != null ? PAIN_FILL[c.pain] : null, text: c.text, ink: c.pain != null ? PAIN_INK[c.pain] : INK };
-      }, [{ label: 'Dolor', value: cnt('painDays') }, { label: 'XX', value: cnt('fuerte') }, { label: 'T tomas', value: cnt('triptanDoses') }]);
-      legend(painLegend.concat([{ label: 'V vómitos · M mareo · T triptán' }]), g1.bottom + 6);
+        return periodMarks(c, { fill: c.pain != null ? PAIN_FILL[c.pain] : null, text: c.text, ink: c.pain != null ? PAIN_INK[c.pain] : INK });
+      }, [{ label: 'Dolor', value: cnt('painDays') }, { label: 'XX', value: cnt('fuerte') }, { label: 'T tomas', value: cnt('triptanDoses') }].concat(periodRow));
+      legend(painLegend.concat(periodLegend), g1.bottom + 6);
     }
 
     if (o.pages.med) {
@@ -152,10 +175,11 @@
     }
 
     if (o.pages.dolor) {
-      header('Solo dolor', 'Intensidad del dolor de cada día, para ver de un vistazo los periodos buenos y malos.');
-      var g3 = grid(function (c) { return { fill: c.pain != null ? PAIN_FILL[c.pain] : null }; },
-        [{ label: 'Dolor', value: cnt('painDays') }, { label: 'X', value: cnt('medio') }, { label: 'XX', value: cnt('fuerte') }, { label: 'Sin ap.', value: cnt('sinApuntar') }]);
-      legend(painLegend, g3.bottom + 6);
+      header('Solo dolor', 'Intensidad del dolor de cada día, para ver de un vistazo los periodos buenos y malos' +
+        (o.trackPeriod ? ', con los días de regla y la ventana de -2 a +3.' : '.'));
+      var g3 = grid(function (c) { return periodMarks(c, { fill: c.pain != null ? PAIN_FILL[c.pain] : null }); },
+        [{ label: 'Dolor', value: cnt('painDays') }, { label: 'X', value: cnt('medio') }, { label: 'XX', value: cnt('fuerte') }, { label: 'Sin ap.', value: cnt('sinApuntar') }].concat(periodRow));
+      legend(painLegend.concat(periodLegend), g3.bottom + 6);
     }
 
     if (o.pages.vm) {
@@ -168,14 +192,93 @@
               { fill: VM.vm[0], sym: 'VM', ink: VM.vm[1], label: 'Ambos' }], g4.bottom + 6);
     }
 
+    if (o.pages.regla && o.trackPeriod) {
+      header('Migraña y regla', 'Ventana perimenstrual: día 1 ± 2 (días -2 a +3). El día 1 es el primero de la regla y el anterior es el -1; no hay día 0.');
+      var last = months[months.length - 1];
+      var a = R.periodAnalysis(st.days, idx, st.meds, R.keyOf(months[0].y, months[0].m, 1),
+        R.keyOf(last.y, last.m, new Date(last.y, last.m + 1, 0).getDate()), now);
+      var yy = M + 26;
+      var line = function (txt, bold, size, color) {
+        doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(size || 9); ink(doc, color || INK);
+        var w = doc.splitTextToSize(txt, 140); doc.text(w, M, yy); yy += w.length * ((size || 9) * 0.45) + 1.2;
+      };
+      var pc = function (n, d) { return d ? Math.round(100 * n / d) + '%' : '—'; };
+      if (!a.runs.length) {
+        line('No hay reglas registradas en este periodo.', false, 10, MUTED);
+      } else {
+        line('Reglas registradas en el periodo: ' + a.runs.length + (a.runs.length < 3 ? ' (para valorar la relación se recomiendan al menos 3 ciclos seguidos)' : ''), true, 10);
+        line((a.avgCycle ? 'Ciclo medio: ' + a.avgCycle + ' días · ' : '') + 'Duración media de la regla: ' + String(a.avgPeriod).replace('.', ',') + ' días');
+        yy += 2;
+        line('Días con dolor medio o fuerte (X o XX), contando solo los días con el dolor apuntado', true);
+        line('En la ventana -2 a +3: ' + a.inside.heavy + ' de ' + a.inside.days + ' días (' + pc(a.inside.heavy, a.inside.days) + ')');
+        line('En el resto del ciclo: ' + a.outside.heavy + ' de ' + a.outside.days + ' días (' + pc(a.outside.heavy, a.outside.days) + ')');
+        line('Con cualquier dolor: ventana ' + pc(a.inside.pain, a.inside.days) + ' · resto ' + pc(a.outside.pain, a.outside.days));
+        line('Ciclos con dolor X o XX dentro de la ventana: ' + a.cyclesWithHeavy + ' de ' + a.runs.length);
+        yy += 1;
+        line('Cuando el dolor es muy frecuente, tener dolor en la ventana en 2 de cada 3 ciclos puede darse por casualidad; ' +
+             'comparar la ventana con el resto del ciclo ayuda a valorar si la regla influye.', false, 8, MUTED);
+        yy += 3;
+        // Tabla de ciclos
+        var tc = [{ h: 'Inicio de la regla', w: 30 }, { h: 'Días de regla', w: 22 }, { h: 'Duración del ciclo', w: 28 },
+                  { h: 'Días de la ventana con X/XX', w: 30 }, { h: 'Tomas de triptán en la ventana', w: 30 }];
+        var tx = M, th = 9, tr = 5.4;
+        doc.setLineWidth(0.15); draw(doc, GRID);
+        tc.forEach(function (c) {
+          fill(doc, '#F6F4F0'); doc.rect(tx, yy, c.w, th, 'FD');
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(7); ink(doc, INK);
+          var ls = doc.splitTextToSize(c.h, c.w - 2).slice(0, 2);
+          doc.text(ls, tx + c.w / 2, yy + th / 2 - (ls.length - 1) * 1.4, { align: 'center', baseline: 'middle' });
+          tx += c.w;
+        });
+        yy += th;
+        a.cycles.slice(0, 13).forEach(function (c) {
+          var vals = [fmtDate(c.start), c.periodDays, c.cycleLength ? c.cycleLength + ' días' : '—',
+                      c.windowHeavy + ' de ' + c.windowRecorded + (c.windowRecorded < 5 ? ' apuntados' : ''), c.windowTriptan];
+          tx = M;
+          tc.forEach(function (col, j) {
+            doc.rect(tx, yy, col.w, tr);
+            doc.setFont('helvetica', 'normal'); doc.setFontSize(8); ink(doc, INK);
+            doc.text(String(vals[j]), tx + col.w / 2, yy + tr / 2, { align: 'center', baseline: 'middle' });
+            tx += col.w;
+          });
+          yy += tr;
+        });
+        // Gráfica: dolor X/XX según el día del ciclo
+        var gx = 168, gy = M + 30, gw = PW - M - gx, gh = 80;
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(9); ink(doc, INK);
+        doc.text('Días con dolor X o XX según el día del ciclo', gx, gy - 8);
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); ink(doc, MUTED);
+        doc.text('% de los ciclos con el dolor apuntado ese día · rosa: ventana -2 a +3', gx, gy - 4);
+        draw(doc, GRID); doc.setLineWidth(0.15);
+        [0, 50, 100].forEach(function (v) {
+          var ly = gy + gh - gh * v / 100;
+          doc.line(gx + 8, ly, gx + gw, ly);
+          doc.setFontSize(7); ink(doc, MUTED); doc.text(v + '%', gx + 6.5, ly, { align: 'right', baseline: 'middle' });
+        });
+        var n = a.profile.length, slot = (gw - 10) / n;
+        a.profile.forEach(function (pp, i) {
+          var v = pp.days ? pp.heavy / pp.days : 0, bh = gh * v, bx = gx + 10 + i * slot + slot * 0.15;
+          fill(doc, pp.k >= -2 && pp.k <= 3 ? WIN : '#B4B2A9');
+          if (bh > 0) doc.rect(bx, gy + gh - bh, slot * 0.7, bh, 'F');
+          doc.setFontSize(6.5); ink(doc, MUTED);
+          doc.text(String(pp.k), bx + slot * 0.35, gy + gh + 3.5, { align: 'center' });
+          if (pp.days) doc.text(Math.round(100 * v) + '%', bx + slot * 0.35, gy + gh - bh - 1.2, { align: 'center' });
+        });
+        doc.setFontSize(7.5); ink(doc, MUTED);
+        doc.text('Día del ciclo (1 = primer día de la regla)', gx + 10 + (gw - 10) / 2, gy + gh + 8, { align: 'center' });
+      }
+    }
+
     if (o.pages.resumen) {
       header('Resumen por meses', 'Días del mes natural. En rojo, los meses que superan el límite de un medicamento.');
-      var cols = [{ h: 'Mes', w: 29 }, { h: 'Días con dolor', w: 17 }, { h: 'Leve (1)', w: 13 }, { h: 'Medio (X)', w: 13 },
-                  { h: 'Fuerte (XX)', w: 14 }, { h: 'Sin dolor', w: 13 }, { h: 'Sin apuntar', w: 14 }, { h: 'Vómitos (V)', w: 15 }, { h: 'Mareo (M)', w: 14 }];
+      var cols = [{ h: 'Mes', w: 29, key: '_mes' }, { h: 'Días con dolor', w: 17, key: 'painDays' }, { h: 'Leve (1)', w: 13, key: 'leve' },
+                  { h: 'Medio (X)', w: 13, key: 'medio' }, { h: 'Fuerte (XX)', w: 14, key: 'fuerte' }, { h: 'Sin dolor', w: 13, key: 'sinDolor' },
+                  { h: 'Sin apuntar', w: 14, key: 'sinApuntar' }, { h: 'Vómitos (V)', w: 15, key: 'vomit' }, { h: 'Mareo (M)', w: 14, key: 'dizzy' }];
+      if (o.trackPeriod) cols.push({ h: 'Regla (R)', w: 13, key: 'period' });
       meds.forEach(function (mm) {
         cols.push({ h: mm.name + (mm.limit ? ' (' + (mm.limit.unit === 'dias' ? 'días' : 'tomas') + ', máx. ' + mm.limit.count + ')' : ' (tomas)'), w: 0, med: mm });
       });
-      cols.push({ h: 'Días con medicación', w: 18 });
+      cols.push({ h: 'Días con medicación', w: 18, key: 'medDays' });
       var fixed = cols.reduce(function (a, c) { return a + c.w; }, 0);
       var medW = meds.length ? Math.max(16, (PW - 2 * M - fixed) / meds.length) : 0;
       cols.forEach(function (c) { if (c.med) c.w = medW; });
@@ -193,21 +296,17 @@
         x += c.w;
       });
       y += hh;
-      var tot = { painDays: 0, leve: 0, medio: 0, fuerte: 0, sinDolor: 0, sinApuntar: 0, vomit: 0, dizzy: 0, medDays: 0 };
-      var totMed = {};
+      var tot = {}, totMed = {};
       sums.forEach(function (s, i) {
         var mm = months[i];
-        var vals = [MONTHS_LONG[mm.m] + ' ' + mm.y, s.painDays, s.leve, s.medio, s.fuerte, s.sinDolor, s.sinApuntar, s.vomit, s.dizzy];
-        Object.keys(tot).forEach(function (k) { tot[k] += s[k]; });
-        var medVals = meds.map(function (md) {
-          var v = R.medMonthValue(md, s); totMed[md.id] = (totMed[md.id] || 0) + v.value; return v;
-        });
         x = M;
         cols.forEach(function (c, j) {
           var v, over = false;
-          if (j < 9) v = vals[j];
-          else if (c.med) { var mv = medVals[j - 9]; v = mv.value + (mv.limit ? '/' + mv.limit : ''); over = mv.over; }
-          else v = s.medDays;
+          if (c.key === '_mes') v = MONTHS_LONG[mm.m] + ' ' + mm.y;
+          else if (c.med) {
+            var mv = R.medMonthValue(c.med, s); totMed[c.med.id] = (totMed[c.med.id] || 0) + mv.value;
+            v = mv.value + (mv.limit ? '/' + mv.limit : ''); over = mv.over;
+          } else { v = s[c.key]; tot[c.key] = (tot[c.key] || 0) + s[c.key]; }
           if (!s.elapsed && j > 0) v = '';
           doc.rect(x, y, c.w, rh);
           doc.setFont('helvetica', j === 0 || over ? 'bold' : 'normal'); doc.setFontSize(8); ink(doc, over ? RED : INK);
@@ -218,9 +317,8 @@
       });
       // Totales
       x = M;
-      var totVals = ['Total', tot.painDays, tot.leve, tot.medio, tot.fuerte, tot.sinDolor, tot.sinApuntar, tot.vomit, tot.dizzy];
       cols.forEach(function (c, j) {
-        var v = j < 9 ? totVals[j] : c.med ? totMed[c.med.id] || 0 : tot.medDays;
+        var v = c.key === '_mes' ? 'Total' : c.med ? totMed[c.med.id] || 0 : tot[c.key] || 0;
         fill(doc, '#F6F4F0'); doc.rect(x, y, c.w, rh, 'FD');
         doc.setFont('helvetica', 'bold'); doc.setFontSize(8); ink(doc, INK);
         doc.text(String(v), j === 0 ? x + 1.5 : x + c.w / 2, y + rh / 2, { align: j === 0 ? 'left' : 'center', baseline: 'middle' });

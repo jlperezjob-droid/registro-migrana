@@ -7,6 +7,8 @@ App web para el móvil (PWA) que lleva la cuenta de la medicación para la migra
 - **Historial** en calendario, con intensidad del dolor y notas opcionales; se puede corregir o borrar cualquier toma.
 - **Estado del día** como en el papel: dolor sin dolor / 1 / X / XX, vómitos (V), mareo (M) y T automática al tomar un triptán.
 - **Historial** por mes (igual que siempre) o por año (12 meses × 31 días), con filtros: medicación, todo, dolor, vómitos/mareo.
+- **Regla** (opcional, se activa en Ajustes): botón R en el estado del día, raya roja y ventana de −2 a +3 días en los calendarios,
+  tarjeta «Regla y dolor» en el historial y página «Migraña y regla» en el informe (dolor dentro y fuera de la ventana, ciclos y gráfica por día del ciclo).
 - **Informe PDF para el neurólogo**: calendario como el papel, medicación, solo dolor, vómitos y mareo, y resumen mensual con límites y notas.
 - **Compartido con la familia** (opcional, con Firebase): cada uno entra con su email; lo que apunta uno lo ven los demás y queda registrado quién lo apuntó.
 - Funciona **sin conexión**. Sin Firebase configurado, los datos se quedan solo en el móvil.

@@ -192,8 +192,9 @@
     if (st && st.vomit) parts.push('V');
     if (st && st.dizzy) parts.push('M');
     if (triptan) parts.push('T');
+    if (st && st.period) parts.push('R');
     return {
-      key: key, pain: pain, vomit: !!(st && st.vomit), dizzy: !!(st && st.dizzy), triptan: triptan,
+      key: key, pain: pain, vomit: !!(st && st.vomit), dizzy: !!(st && st.dizzy), triptan: triptan, period: !!(st && st.period),
       doses: list, note: (st && st.note) || '', text: parts.join(' '), status: st
     };
   }
@@ -204,7 +205,7 @@
     var nd = new Date(y, m + 1, 0).getDate();
     var todayKey = dayKey(now);
     var s = { year: y, month: m, elapsed: 0, painDays: 0, leve: 0, medio: 0, fuerte: 0, sinDolor: 0, sinApuntar: 0,
-              vomit: 0, dizzy: 0, medDays: 0, triptanDoses: 0, triptanDays: 0, perMed: {} };
+              vomit: 0, dizzy: 0, period: 0, medDays: 0, triptanDoses: 0, triptanDays: 0, perMed: {} };
     for (var d = 1; d <= nd; d++) {
       var key = keyOf(y, m, d);
       if (key > todayKey) break;
@@ -215,6 +216,7 @@
       else { s.painDays++; if (c.pain === 1) s.leve++; else if (c.pain === 2) s.medio++; else s.fuerte++; }
       if (c.vomit) s.vomit++;
       if (c.dizzy) s.dizzy++;
+      if (c.period) s.period++;
       if (c.doses.length) s.medDays++;
       if (c.triptan) s.triptanDays++;
       var seen = {};
@@ -244,8 +246,115 @@
     return out;
   }
 
+  /* ---------- Regla y migraña ---------- */
+  // Ventana perimenstrual (ICHD-3): día 1 ± 2, es decir, días −2 a +3. El día 1 es el primero de la regla
+  // y el anterior es el −1 (no hay día 0). En fechas: del inicio − 2 al inicio + 2.
+  var NEW_CYCLE_GAP = 10;   // días sin regla para considerar que empieza un ciclo nuevo
+  var PROFILE_DAYS = [-7, -6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+
+  /** Reglas registradas: [{ start, end, days }] (start/end = inicio de día en ms), en orden. */
+  function periodRuns(days) {
+    var keys = Object.keys(days).filter(function (k) { return days[k] && days[k].period; }).sort();
+    var runs = [];
+    keys.forEach(function (k) {
+      var ms = keyToMs(k), last = runs[runs.length - 1];
+      if (last && daysBetween(last.end, ms) < NEW_CYCLE_GAP) { last.end = ms; last.days++; }
+      else runs.push({ start: ms, end: ms, days: 1 });
+    });
+    return runs;
+  }
+
+  /** Día del ciclo (−7…+10, sin 0) de una fecha respecto a un inicio de regla. */
+  function cycleDayOf(ms, start) {
+    var d = daysBetween(start, ms);
+    return d < 0 ? d : d + 1;
+  }
+  function dateOfCycleDay(start, k) { return addDays(start, k < 0 ? k : k - 1); }
+
+  /** Situación de un día: dentro de la regla, en la ventana, y la próxima regla estimada. */
+  function periodStatus(days, ms) {
+    var runs = periodRuns(days);
+    var day = startOfDay(ms), out = { runs: runs, inPeriod: null, window: null, avgCycle: null, next: null };
+    runs.forEach(function (r) {
+      if (day >= r.start && day <= r.end) out.inPeriod = { dayN: daysBetween(r.start, day) + 1, start: r.start };
+      var k = cycleDayOf(day, r.start);
+      if (k >= -2 && k <= 3) out.window = { k: k, start: r.start, until: addDays(r.start, 2) };
+    });
+    // Ciclo medio con los intervalos razonables (si falta una regla por apuntar, ese intervalo no cuenta)
+    var gaps = [];
+    for (var i = 1; i < runs.length; i++) {
+      var g = daysBetween(runs[i - 1].start, runs[i].start);
+      if (g >= 18 && g <= 45) gaps.push(g);
+    }
+    if (gaps.length) {
+      out.avgCycle = Math.round(gaps.reduce(function (a, b) { return a + b; }, 0) / gaps.length);
+      var next = addDays(runs[runs.length - 1].start, out.avgCycle);
+      // Si ya pasó la fecha prevista sin apuntarla (hasta 10 días), se muestra como retraso; si no, el ciclo siguiente
+      if (next < day && daysBetween(next, day) <= 10 && !out.inPeriod) out.late = daysBetween(next, day);
+      else while (next < day) next = addDays(next, out.avgCycle);
+      out.next = next;
+    }
+    return out;
+  }
+
+  /** Claves de los días de ventana (−2 a +3) de todas las reglas. */
+  function windowKeys(runs) {
+    var set = {};
+    runs.forEach(function (r) { for (var i = -2; i <= 2; i++) set[dayKey(addDays(r.start, i))] = true; });
+    return set;
+  }
+
+  /**
+   * Análisis entre dos fechas (claves AAAA-MM-DD, incluidas), solo con días que tienen el dolor apuntado.
+   * «Dolor fuerte» aquí es medio o fuerte (X o XX).
+   */
+  function periodAnalysis(days, idx, meds, fromKey, toKey, now) {
+    var medsById = byId(meds);
+    var todayKey = dayKey(now);
+    if (toKey > todayKey) toKey = todayKey;
+    var all = periodRuns(days);
+    var runs = all.filter(function (r) { var k = dayKey(r.start); return k >= fromKey && k <= toKey; });
+    var win = windowKeys(all);
+    var res = { runs: runs, inside: { days: 0, pain: 0, heavy: 0 }, outside: { days: 0, pain: 0, heavy: 0 }, cycles: [], profile: [],
+                cyclesWithHeavy: 0, avgCycle: null, avgPeriod: null };
+    for (var d = keyToMs(fromKey); dayKey(d) <= toKey; d = addDays(d, 1)) {
+      var k = dayKey(d), st = days[k];
+      if (!st || st.pain == null) continue;
+      var bucket = win[k] ? res.inside : res.outside;
+      bucket.days++;
+      if (st.pain > 0) bucket.pain++;
+      if (st.pain >= 2) bucket.heavy++;
+    }
+    runs.forEach(function (r) {
+      var i = all.indexOf(r), nextRun = all[i + 1];
+      var c = { start: r.start, periodDays: r.days, cycleLength: nextRun ? daysBetween(r.start, nextRun.start) : null,
+                windowRecorded: 0, windowPain: 0, windowHeavy: 0, windowTriptan: 0 };
+      for (var j = -2; j <= 2; j++) {
+        var key = dayKey(addDays(r.start, j)), st = days[key];
+        if (st && st.pain != null) { c.windowRecorded++; if (st.pain > 0) c.windowPain++; if (st.pain >= 2) c.windowHeavy++; }
+        (idx[key] || []).forEach(function (x) { if (isTriptan(medsById[x.medId])) c.windowTriptan++; });
+      }
+      if (c.windowHeavy > 0) res.cyclesWithHeavy++;
+      res.cycles.push(c);
+    });
+    PROFILE_DAYS.forEach(function (kk) {
+      var p = { k: kk, days: 0, heavy: 0 };
+      runs.forEach(function (r) {
+        var st = days[dayKey(dateOfCycleDay(r.start, kk))];
+        if (st && st.pain != null) { p.days++; if (st.pain >= 2) p.heavy++; }
+      });
+      res.profile.push(p);
+    });
+    var lens = res.cycles.map(function (c) { return c.cycleLength; }).filter(function (g) { return g && g >= 18 && g <= 45; });
+    if (lens.length) res.avgCycle = Math.round(lens.reduce(function (a, b) { return a + b; }, 0) / lens.length);
+    if (runs.length) res.avgPeriod = Math.round(10 * runs.reduce(function (a, r) { return a + r.days; }, 0) / runs.length) / 10;
+    return res;
+  }
+
   var api = {
-    HOUR: HOUR, DAY: DAY, WINDOW_DAYS: WINDOW_DAYS,
+    HOUR: HOUR, DAY: DAY, WINDOW_DAYS: WINDOW_DAYS, PROFILE_DAYS: PROFILE_DAYS,
+    periodRuns: periodRuns, periodStatus: periodStatus, windowKeys: windowKeys, periodAnalysis: periodAnalysis,
+    cycleDayOf: cycleDayOf, dateOfCycleDay: dateOfCycleDay,
     PAIN_SYMBOL: PAIN_SYMBOL, PAIN_LABEL: PAIN_LABEL,
     keyToMs: keyToMs, keyOf: keyOf, isTriptan: isTriptan, indexDoses: indexDoses, byId: byId,
     dayCell: dayCell, monthSummary: monthSummary, medMonthValue: medMonthValue, monthsRange: monthsRange,

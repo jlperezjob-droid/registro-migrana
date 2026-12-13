@@ -21,6 +21,7 @@
     /* Colores del dolor (como el papel: sin dolor, 1, X, XX) y de vómitos/mareo */
     --p0:#1f3527; --p0t:#a8dcb5; --p1:#40361a; --p1t:#f2d68a; --p2:#4f2d18; --p2t:#f5bd92; --p3:#5a2323; --p3t:#f5a9a9;
     --pv:#552a1b; --pvt:#f6b39b; --pm:#2e2b55; --pmt:#cdc8f6; --pvm:#7f3519; --pvmt:#fde3d8;
+    --reg:#e05555; --win:#e0709a;
     color-scheme:dark;
   }
   html[data-theme="claro"]{
@@ -29,6 +30,7 @@
     --ok:#2e8b57; --warn:#a8720c; --bad:#c2473f;
     --p0:#EAF3DE; --p0t:#27500A; --p1:#FAEEDA; --p1t:#633806; --p2:#F5C4B3; --p2t:#712B13; --p3:#F09595; --p3t:#501313;
     --pv:#F0997B; --pvt:#4A1B0C; --pm:#CECBF6; --pmt:#26215C; --pvm:#D85A30; --pvmt:#FAECE7;
+    --reg:#D63A3A; --win:#C2417A;
     color-scheme:light;
   }
   *{box-sizing:border-box}
@@ -220,6 +222,17 @@
   .cal button.tinted.pv{background:var(--pv);color:var(--pvt)} .cal button.tinted.pm{background:var(--pm);color:var(--pmt)}
   .cal button.tinted.pvm{background:var(--pvm);color:var(--pvmt)}
   .cal button.selt{outline:3px solid var(--text);outline-offset:-3px}
+  .cal button{position:relative}
+  .cal button.win{border:2px dashed var(--win)}
+  .cal button.win,.cal button.reg{padding-top:1px;gap:2px}
+  .cal button.reg{box-shadow:inset 0 -4px 0 var(--reg)}
+  .lg-reg{display:inline-block;width:16px;height:4px;border-radius:2px;background:var(--reg)}
+  .lg-win{display:inline-block;width:12px;height:12px;border:2px dashed var(--win);border-radius:3px}
+  .stats2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+  .stats2>div{background:var(--card2);border-radius:12px;padding:10px}
+  .stats2 b{display:block;font-size:26px;margin:2px 0}
+  .toggles.three{grid-template-columns:repeat(3,1fr)}
+  .toggles button.period[aria-pressed="true"]{background:var(--reg);border-color:var(--reg);color:#fff}
   .cal .sym{font-size:11px;font-weight:700;line-height:1;white-space:nowrap}
   .over{color:var(--bad);font-weight:700}
   .legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0 0;font-size:13px;color:var(--muted)}
@@ -234,7 +247,10 @@
   .yr td.na{background:var(--card2);opacity:.5}
   .yr td.fut{opacity:.35}
   .yr td[data-act]{cursor:pointer;font-weight:700}
+  .yr td{position:relative}
+  .yr td.win{outline:1.5px dashed var(--win);outline-offset:-2px}
   .yr td.sel{outline:2px solid var(--text);outline-offset:-2px}
+  .yr .rbar{position:absolute;left:3px;right:3px;bottom:2px;height:3px;border-radius:2px;background:var(--reg)}
   .yr td.today{box-shadow:inset 0 0 0 2px var(--accent)}
   .yr tr.sum td{color:var(--muted);font-weight:600;height:23px}
   .yr tr.sum .d{font-size:10px;text-align:left;padding-left:2px}

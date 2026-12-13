@@ -2,7 +2,7 @@
   'use strict';
   var R = window.RegMed;
   var KEY = 'regmed.v1';
-  var APP_VERSION = '2.2.0';
+  var APP_VERSION = '2.3.0';
   var COLORS = ['#6cc4b8', '#e3b14f', '#9b8cf0', '#e2706b', '#6aa8e8', '#d98ad0', '#9bc46c'];
 
   var view = document.getElementById('view');
@@ -63,6 +63,7 @@
   };
 
   function med(id) { return state.meds.find(function (m) { return m.id === id; }); }
+  function periodOn() { return !!(state.config && state.config.trackPeriod); }
   function sortMeds(list) { return list.slice().sort(function (a, b) { return (a.order || 0) - (b.order || 0) || a.name.localeCompare(b.name); }); }
   function activeMeds() { return sortMeds(state.meds.filter(function (m) { return !m.archived; })); }
 
@@ -88,9 +89,9 @@
   function putMed(m) { upsert(state.meds, m); save(); push('meds', m.id, plain(m)); }
   function delMed(id) { state.meds = state.meds.filter(function (m) { return m.id !== id; }); save(); pull('meds', id); }
   function putDay(key, patch) {
-    var next = Object.assign({ pain: null, vomit: false, dizzy: false, note: '' }, state.days[key] || {}, patch,
+    var next = Object.assign({ pain: null, vomit: false, dizzy: false, period: false, note: '' }, state.days[key] || {}, patch,
                              { date: key, by: who(), at: Date.now() });
-    if (next.pain == null && !next.vomit && !next.dizzy && !next.note) {
+    if (next.pain == null && !next.vomit && !next.dizzy && !next.period && !next.note) {
       delete state.days[key]; save(); pull('days', key); return null;
     }
     state.days[key] = next; save(); push('days', key, next); return next;
@@ -204,9 +205,21 @@
     labels.forEach(function (l, i) {
       h += '<button class="p' + i + '" data-act="st-pain" data-day="' + key + '" data-v="' + i + '" aria-pressed="' + (c.pain === i) + '"><b>' + l[0] + '</b><span>' + l[1] + '</span></button>';
     });
-    h += '</div><div class="toggles">' +
+    h += '</div><div class="toggles' + (periodOn() ? ' three' : '') + '">' +
       '<button data-act="st-vomit" data-day="' + key + '" aria-pressed="' + c.vomit + '"><b>V</b> Vómitos</button>' +
-      '<button data-act="st-dizzy" data-day="' + key + '" aria-pressed="' + c.dizzy + '"><b>M</b> Mareo</button></div>';
+      '<button data-act="st-dizzy" data-day="' + key + '" aria-pressed="' + c.dizzy + '"><b>M</b> Mareo</button>' +
+      (periodOn() ? '<button class="period" data-act="st-period" data-day="' + key + '" aria-pressed="' + c.period + '"><b>R</b> Regla</button>' : '') + '</div>';
+    if (periodOn()) {
+      var ps = R.periodStatus(state.days, day), info = [];
+      if (ps.inPeriod) info.push('Día ' + ps.inPeriod.dayN + ' de la regla');
+      if (ps.window) info.push((ps.inPeriod ? 'ventana' : 'Ventana de la regla') + ' hasta el ' + fmtDay(ps.window.until));
+      if (withNav && day === today && ps.next && !ps.inPeriod) {
+        var dn = R.daysBetween(now, ps.next);
+        info.push(ps.late ? 'Regla prevista hacia el ' + fmtDay(ps.next) + ' (sin apuntar)'
+          : 'Próxima regla estimada: ~' + fmtDay(ps.next) + (dn <= 7 ? ' (en ' + plural(dn, 'día', 'días') + ')' : ''));
+      }
+      if (info.length) h += '<p class="meta dc-r">' + info.join(' · ') + '</p>';
+    }
     var trip = c.doses.filter(function (x) { return R.isTriptan(med(x.medId)); });
     if (trip.length) {
       h += '<p class="meta dc-r"><b>T</b> ' + trip.map(function (x) { return esc(med(x.medId).name) + ' a las ' + fmtTime(x.t); }).join(', ') + '</p>';
@@ -511,6 +524,7 @@
         return '<button class="chip" data-act="h-filter" data-v="' + x[0] + '" aria-pressed="' + (f === x[0]) + '">' + x[1] + '</button>';
       }).join('') + '</div>';
     h += H.mode === 'mes' ? monthView(f, idx, medsById, now) : yearView(f, idx, medsById, now);
+    if (periodOn()) h += periodCard(idx, now);
     h += dayDetail(idx, now);
     view.innerHTML = h;
   }
@@ -521,8 +535,14 @@
   function vmClass(c) { return c.vomit && c.dizzy ? 'pvm' : c.vomit ? 'pv' : c.dizzy ? 'pm' : ''; }
   function vmText(c) { return [c.vomit ? 'V' : '', c.dizzy ? 'M' : ''].filter(Boolean).join(' '); }
 
+  function periodMarks(c, win) {
+    if (!periodOn()) return '';
+    return (c.period ? ' reg' : '') + (win[c.key] ? ' win' : '');
+  }
+
   function monthView(f, idx, medsById, now) {
     var today = R.startOfDay(now);
+    var win = periodOn() ? R.windowKeys(R.periodRuns(state.days)) : {};
     var m0 = ui.calMonth, d0 = new Date(m0);
     var y = d0.getFullYear(), mo = d0.getMonth();
     var nDays = new Date(y, mo + 1, 0).getDate();
@@ -540,8 +560,8 @@
       var c = R.dayCell(R.keyOf(y, mo, dd), state.days, idx, medsById);
       var cls = (k === today ? 'today ' : '') + (k === ui.selDay ? (f === 'med' ? 'sel ' : 'selt ') : ''), inner = '';
       if (f === 'med') inner = '<span class="dots">' + dots(c.doses) + '</span>';
-      else if (f === 'todo') { cls += 'tinted ' + painClass(c); inner = '<span class="sym">' + esc(c.text) + '</span>'; }
-      else if (f === 'dolor') { cls += 'tinted ' + (c.pain != null ? 'p' + c.pain : ''); }
+      else if (f === 'todo') { cls += 'tinted ' + painClass(c) + periodMarks(c, win); inner = '<span class="sym">' + esc(c.text) + '</span>'; }
+      else if (f === 'dolor') { cls += 'tinted ' + (c.pain != null ? 'p' + c.pain : '') + periodMarks(c, win); }
       else { cls += 'tinted ' + vmClass(c); inner = '<span class="sym">' + vmText(c) + '</span>'; }
       h += '<button data-act="sel-day" data-day="' + k + '" class="' + cls + '"' + (k > today ? ' disabled' : '') +
            ' aria-label="' + fmtDayLong(k) + (c.text ? ', ' + c.text : '') + ', ' + plural(c.doses.length, 'toma', 'tomas') + '">' +
@@ -564,7 +584,8 @@
       line = 'Vómitos: ' + plural(s.vomit, 'día', 'días') + ' · Mareo: ' + plural(s.dizzy, 'día', 'días') + ' este mes';
     } else {
       line = plural(s.painDays, 'día con dolor', 'días con dolor') + ' (1: ' + s.leve + ' · X: ' + s.medio + ' · XX: ' + s.fuerte + ')' +
-             ' · ' + plural(s.sinDolor, 'día sin dolor', 'días sin dolor') + (s.sinApuntar ? ' · ' + s.sinApuntar + ' sin apuntar' : '');
+             ' · ' + plural(s.sinDolor, 'día sin dolor', 'días sin dolor') + (s.sinApuntar ? ' · ' + s.sinApuntar + ' sin apuntar' : '') +
+             (periodOn() ? ' · Regla: ' + plural(s.period, 'día', 'días') : '');
     }
     h += '<p class="meta" style="margin-top:12px">' + line + '</p>' + legend(f) + '</div>';
     return h;
@@ -576,11 +597,13 @@
     }
     if (f === 'vm') return '<p class="legend"><span><i class="lg pv"></i>V vómitos</span><span><i class="lg pm"></i>M mareo</span><span><i class="lg pvm"></i>Ambos</span></p>';
     return '<p class="legend"><span><i class="lg p0"></i>Sin dolor</span><span><i class="lg p1"></i>1 leve</span><span><i class="lg p2"></i>X medio</span><span><i class="lg p3"></i>XX fuerte</span>' +
-           (f === 'todo' ? '<span>V vómitos · M mareo · T triptán</span>' : '') + '</p>';
+           (f === 'todo' ? '<span>V vómitos · M mareo · T triptán' + (periodOn() ? ' · R regla' : '') + '</span>' : '') +
+           (periodOn() ? '<span><i class="lg-reg"></i>Regla</span><span><i class="lg-win"></i>Ventana −2 a +3</span>' : '') + '</p>';
   }
 
   function yearView(f, idx, medsById, now) {
     var H = ui.hist, y = H.year, today = R.startOfDay(now), todayKey = R.dayKey(now);
+    var win = periodOn() ? R.windowKeys(R.periodRuns(state.days)) : {};
     var wide = window.innerWidth >= 640;
     var cols = []; for (var m = 0; m < 12; m++) if (wide || (H.half === 0 ? m < 6 : m >= 6)) cols.push(m);
     var h = '<div class="card yr-card"><div class="cal-head">' +
@@ -599,9 +622,10 @@
         if (key > todayKey) { h += '<td class="fut"></td>'; return; }
         var c = R.dayCell(key, state.days, idx, medsById), cls = '', inner = '';
         if (f === 'med') inner = dots(c.doses).replace(/<i /g, '<i class="yd" ');
-        else if (f === 'todo') { cls = painClass(c); inner = esc(c.text); }
-        else if (f === 'dolor') cls = c.pain != null ? 'p' + c.pain : '';
+        else if (f === 'todo') { cls = painClass(c) + periodMarks(c, win); inner = esc(c.text); }
+        else if (f === 'dolor') cls = (c.pain != null ? 'p' + c.pain : '') + periodMarks(c, win);
         else { cls = vmClass(c); inner = vmText(c); }
+        if ((f === 'todo' || f === 'dolor') && periodOn() && c.period) inner += '<span class="rbar"></span>';
         h += '<td data-act="sel-day" data-day="' + ms + '" class="' + cls + (ms === ui.selDay ? ' sel' : '') + (ms === today ? ' today' : '') + '">' + inner + '</td>';
       });
       h += '</tr>';
@@ -617,8 +641,10 @@
       rows = [['V', function (s) { return { t: s.vomit }; }], ['M', function (s) { return { t: s.dizzy }; }]];
     } else if (f === 'dolor') {
       rows = [['Dolor', function (s) { return { t: s.painDays }; }], ['X', function (s) { return { t: s.medio }; }], ['XX', function (s) { return { t: s.fuerte }; }]];
+      if (periodOn()) rows.push(['Regla', function (s) { return { t: s.period }; }]);
     } else {
       rows = [['Dolor', function (s) { return { t: s.painDays }; }], ['XX', function (s) { return { t: s.fuerte }; }], ['T', function (s) { return { t: s.triptanDoses }; }]];
+      if (periodOn()) rows.push(['Regla', function (s) { return { t: s.period }; }]);
     }
     rows.forEach(function (rw) {
       h += '<tr class="sum"><td class="d" title="' + esc(rw[0]) + '">' + esc(rw[0]) + '</td>';
@@ -630,6 +656,26 @@
       h += '</tr>';
     });
     h += '</tbody></table>' + legend(f) + '</div>';
+    return h;
+  }
+
+  function pct(n, d) { return d ? Math.round(100 * n / d) + '%' : '—'; }
+  function periodCard(idx, now) {
+    var from = new Date(now); from.setMonth(from.getMonth() - 5, 1);
+    var a = R.periodAnalysis(state.days, idx, state.meds, R.dayKey(from.getTime()), R.dayKey(now), now);
+    var h = '<div class="card"><b>Regla y dolor</b> <span class="meta">· últimos 6 meses</span>';
+    if (!a.runs.length) {
+      return h + '<p class="meta" style="margin-top:6px">Aún no hay reglas apuntadas. Toca <b>R Regla</b> en «Estado de hoy» cada día de regla; ' +
+        'con al menos 3 ciclos se puede ver si el dolor aumenta alrededor de la regla.</p></div>';
+    }
+    h += '<div class="stats2"><div><span class="meta">Días con dolor X o XX<br>en la ventana −2 a +3</span><b>' + pct(a.inside.heavy, a.inside.days) + '</b>' +
+         '<span class="meta">' + a.inside.heavy + ' de ' + a.inside.days + '</span></div>' +
+         '<div><span class="meta">Días con dolor X o XX<br>en el resto del ciclo</span><b>' + pct(a.outside.heavy, a.outside.days) + '</b>' +
+         '<span class="meta">' + a.outside.heavy + ' de ' + a.outside.days + '</span></div></div>' +
+         '<p class="meta">' + plural(a.runs.length, 'regla registrada', 'reglas registradas') +
+         (a.avgCycle ? ' · ciclo medio de ' + a.avgCycle + ' días' : '') +
+         ' · ' + a.cyclesWithHeavy + ' de ' + a.runs.length + ' con dolor X o XX en la ventana' +
+         (a.runs.length < 3 ? '. Se necesitan al menos 3 ciclos para valorarlo.' : '.') + '</p></div>';
     return h;
   }
 
@@ -666,6 +712,12 @@
       '<button class="btn ghost small" data-act="patient">Cambiar</button></div>' +
       '<button class="btn primary block" data-act="pdf">Crear informe PDF</button>' +
       '<button class="btn ghost block" data-act="export-csv">Exportar tomas (CSV)</button></div>';
+
+    h += '<div class="section-title">Registro</div><div class="card stack">' +
+      '<div class="item"><span class="txt"><b>Registrar la regla</b><span>' +
+      (periodOn() ? 'Activado: botón R en «Estado de hoy», marcas en el historial y página «Migraña y regla» en el informe.'
+                  : 'Añade el botón R en «Estado de hoy» y relaciona la regla con el dolor en el historial y en el informe.') +
+      '</span></span><button class="btn ' + (periodOn() ? 'ghost' : 'soft') + ' small" data-act="toggle-period">' + (periodOn() ? 'Desactivar' : 'Activar') + '</button></div></div>';
 
     h += '<div class="section-title">Medicamentos</div><div class="card stack">';
     var act = activeMeds();
@@ -832,6 +884,18 @@
       }
       case 'st-vomit': putDay(b.dataset.day, { vomit: !(state.days[b.dataset.day] || {}).vomit }); render(); break;
       case 'st-dizzy': putDay(b.dataset.day, { dizzy: !(state.days[b.dataset.day] || {}).dizzy }); render(); break;
+      case 'st-period': putDay(b.dataset.day, { period: !(state.days[b.dataset.day] || {}).period }); render(); break;
+      case 'toggle-period':
+        if (periodOn()) {
+          confirmSheet('¿Desactivar el registro de la regla?', 'Se ocultará el botón R y las marcas. Lo ya apuntado no se borra y vuelve a verse si lo activas de nuevo.',
+            'Desactivar', function () { putConfig({ trackPeriod: false }); render(); });
+        } else {
+          confirmSheet('¿Activar el registro de la regla?', 'Los días de regla son datos de salud' + (cloud.on ? ' y los verán todos los miembros de la familia' : '') +
+            '. Actívalo solo si la persona cuyo registro lleváis está de acuerdo. Sirve para ver si el dolor aumenta en los días de alrededor de la regla ' +
+            '(ventana de −2 a +3 días), algo que el neurólogo valora con al menos 3 ciclos registrados.',
+            'Activar', function () { putConfig({ trackPeriod: true }); render(); toast('Registro de la regla activado'); });
+        }
+        break;
       case 'st-note': noteSheet(b.dataset.day); break;
       case 'login': loginSheet(); break;
       case 'fam-start': case 'fam-cancel-req': case 'fam-approve': case 'fam-reject': case 'fam-admin': case 'fam-remove':
@@ -1015,7 +1079,7 @@
     openSheet('<h3>Compartir con tu familia</h3>' +
       '<p class="meta">Crea una familia nueva o pide entrar en la de otra persona con su código.</p>' +
       '<label><span class="lbl">Tu nombre (lo verán los demás)</span><input type="text" name="nm" maxlength="30" value="' + esc(who() || '') + '" placeholder="Ej.: Mamá"></label>' +
-      (needConsent ? '<div class="consent"><p class="meta">Lo que apuntéis (medicación, dolor, vómitos, mareo y notas) son <b>datos de salud</b>. ' +
+      (needConsent ? '<div class="consent"><p class="meta">Lo que apuntéis (medicación, dolor, vómitos, mareo, regla y notas) son <b>datos de salud</b>. ' +
         'Se guardan en servidores de Google en la Unión Europea y solo los ven los miembros aprobados de tu familia. ' +
         '<a href="privacidad.html" target="_blank" rel="noopener">Política de privacidad</a> · <a href="aviso-legal.html" target="_blank" rel="noopener">Aviso legal</a></p>' +
         '<label class="check"><input type="checkbox" name="ok"> He leído la política de privacidad y doy mi consentimiento explícito para que se traten estos datos de salud (míos o de la persona a mi cargo) para compartir el registro con mi familia.</label></div>' : '') +
@@ -1326,7 +1390,9 @@
     var opts = Object.keys(years).map(Number).sort(function (a, b) { return b - a; }).map(function (yy) {
       return '<option value="y:' + yy + '">Año ' + yy + '</option>';
     }).join('') + '<option value="r:3">Últimos 3 meses</option><option value="r:6">Últimos 6 meses</option><option value="r:12">Últimos 12 meses</option>';
-    var pages = [['papel', 'Calendario (como el papel)'], ['med', 'Calendario de medicación'], ['dolor', 'Solo dolor'], ['vm', 'Vómitos y mareo'], ['resumen', 'Resumen por meses y notas']];
+    var pages = [['papel', 'Calendario (como el papel)'], ['med', 'Calendario de medicación'], ['dolor', 'Solo dolor'], ['vm', 'Vómitos y mareo']];
+    if (periodOn()) pages.push(['regla', 'Migraña y regla']);
+    pages.push(['resumen', 'Resumen por meses y notas']);
     openSheet('<h3>Informe para el neurólogo</h3>' +
       '<label><span class="lbl">Nombre de la paciente</span><input type="text" name="pn" maxlength="60" value="' + esc(state.config.patientName) + '"></label>' +
       '<label><span class="lbl">Periodo</span><select name="period">' + opts + '</select></label>' +
@@ -1348,7 +1414,7 @@
           b.disabled = true; b.textContent = 'Creando…';
           loadScript('vendor/jspdf.umd.min.js').then(function () { return loadScript('pdf.js'); }).then(function () {
             var blob = window.RegPDF.build({ state: state, months: months, pages: sel, patientName: pn, now: Date.now(),
-              periodLabel: p[0] === 'y' ? 'Año ' + p[1] : 'Últimos ' + p[1] + ' meses' });
+              periodLabel: p[0] === 'y' ? 'Año ' + p[1] : 'Últimos ' + p[1] + ' meses', trackPeriod: periodOn() });
             closeSheet();
             return deliverFile('informe-migrana-' + stamp() + '.pdf', 'application/pdf', blob);
           }).catch(function (e) {
