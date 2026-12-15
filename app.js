@@ -2,7 +2,7 @@
   'use strict';
   var R = window.RegMed;
   var KEY = 'regmed.v1';
-  var APP_VERSION = '2.3.0';
+  var APP_VERSION = '2.4.0';
   var COLORS = ['#6cc4b8', '#e3b14f', '#9b8cf0', '#e2706b', '#6aa8e8', '#d98ad0', '#9bc46c'];
 
   var view = document.getElementById('view');
@@ -66,6 +66,13 @@
   function periodOn() { return !!(state.config && state.config.trackPeriod); }
   function sortMeds(list) { return list.slice().sort(function (a, b) { return (a.order || 0) - (b.order || 0) || a.name.localeCompare(b.name); }); }
   function activeMeds() { return sortMeds(state.meds.filter(function (m) { return !m.archived; })); }
+  // Activos y, además, los archivados que tienen tomas en lo que se está viendo (para la leyenda y los totales)
+  function histMeds(used) { return sortMeds(state.meds.filter(function (m) { return !m.archived || (used && used[m.id]); })); }
+  // Guarda un orden nuevo (los activos primero, en el orden dado; luego los archivados) y sincroniza solo lo que cambia
+  function applyOrder(list) {
+    var rest = state.meds.filter(function (m) { return list.indexOf(m) === -1; });
+    list.concat(sortMeds(rest)).forEach(function (m, i) { if (m.order !== i) putMed(Object.assign({}, m, { order: i })); });
+  }
 
   /* ---------- Escrituras: en este móvil y, si hay sesión, en la familia ---------- */
   var cloud = { available: false, on: false, user: null, error: null, fam: null, pending: null, requests: [], profile: null };
@@ -587,13 +594,13 @@
              ' · ' + plural(s.sinDolor, 'día sin dolor', 'días sin dolor') + (s.sinApuntar ? ' · ' + s.sinApuntar + ' sin apuntar' : '') +
              (periodOn() ? ' · Regla: ' + plural(s.period, 'día', 'días') : '');
     }
-    h += '<p class="meta" style="margin-top:12px">' + line + '</p>' + legend(f) + '</div>';
+    h += '<p class="meta" style="margin-top:12px">' + line + '</p>' + legend(f, s.perMed) + '</div>';
     return h;
   }
 
-  function legend(f) {
+  function legend(f, used) {
     if (f === 'med') {
-      return '<p class="legend">' + activeMeds().map(function (m) { return '<span><i class="lg-dot" style="--c:' + esc(m.color) + '"></i>' + esc(m.name) + '</span>'; }).join('') + '</p>';
+      return '<p class="legend">' + histMeds(used).map(function (m) { return '<span><i class="lg-dot" style="--c:' + esc(m.color) + '"></i>' + esc(m.name) + '</span>'; }).join('') + '</p>';
     }
     if (f === 'vm') return '<p class="legend"><span><i class="lg pv"></i>V vómitos</span><span><i class="lg pm"></i>M mareo</span><span><i class="lg pvm"></i>Ambos</span></p>';
     return '<p class="legend"><span><i class="lg p0"></i>Sin dolor</span><span><i class="lg p1"></i>1 leve</span><span><i class="lg p2"></i>X medio</span><span><i class="lg p3"></i>XX fuerte</span>' +
@@ -631,10 +638,11 @@
       h += '</tr>';
     }
     // Resumen al pie de cada mes
-    var sums = {}; cols.forEach(function (m) { sums[m] = R.monthSummary(y, m, state.days, idx, state.meds, now); });
+    var sums = {}, used = {};
+    cols.forEach(function (m) { sums[m] = R.monthSummary(y, m, state.days, idx, state.meds, now); Object.assign(used, sums[m].perMed); });
     var rows;
     if (f === 'med') {
-      rows = activeMeds().map(function (mm) {
+      rows = histMeds(used).map(function (mm) {
         return [mm.name.slice(0, 4), function (s) { var v = R.medMonthValue(mm, s); return { t: v.value + (v.limit ? '/' + v.limit : ''), over: v.over }; }];
       });
     } else if (f === 'vm') {
@@ -655,7 +663,7 @@
       });
       h += '</tr>';
     });
-    h += '</tbody></table>' + legend(f) + '</div>';
+    h += '</tbody></table>' + legend(f, used) + '</div>';
     return h;
   }
 
@@ -722,10 +730,15 @@
     h += '<div class="section-title">Medicamentos</div><div class="card stack">';
     var act = activeMeds();
     if (!act.length) h += '<p class="meta">No hay medicamentos activos.</p>';
-    act.forEach(function (m) {
-      h += '<div class="item" style="--c:' + esc(m.color) + '"><span class="dot"></span><span class="txt"><b>' + esc(m.name) + (R.isTriptan(m) ? ' · T' : '') + '</b><span>' +
+    act.forEach(function (m, i) {
+      h += '<div class="item" style="--c:' + esc(m.color) + '">' +
+           (act.length > 1 ? '<span class="ord"><button data-act="med-up" data-id="' + m.id + '" aria-label="Subir ' + esc(m.name) + '"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+             '<button data-act="med-down" data-id="' + m.id + '" aria-label="Bajar ' + esc(m.name) + '"' + (i === act.length - 1 ? ' disabled' : '') + '>↓</button></span>' : '') +
+           '<span class="dot"></span><span class="txt"><b>' + esc(m.name) + (R.isTriptan(m) ? ' · T' : '') + '</b><span>' +
            esc(limitText(m)) + '</span></span><button class="btn ghost small" data-act="edit-med" data-id="' + m.id + '">Editar</button></div>';
     });
+    if (act.length > 1) h += '<p class="meta">Con las flechas eliges el orden de las tarjetas en Hoy. Se comparte con la familia.</p>' +
+      '<button class="btn ghost block" data-act="med-sort-use">Ordenar por uso (últimos 30 días)</button>';
     h += '<button class="btn soft block" data-act="add-med">+ Añadir medicamento</button></div>';
 
     var arch = state.meds.filter(function (m) { return m.archived; });
@@ -867,6 +880,21 @@
       case 'take-other': doseSheet(null, { medId: id }); break;
       case 'add-med': medSheet(null); break;
       case 'edit-med': medSheet(id); break;
+      case 'med-up': case 'med-down': {
+        var list = activeMeds(), i = list.findIndex(function (x) { return x.id === id; }), j = i + (b.dataset.act === 'med-up' ? -1 : 1);
+        if (i < 0 || j < 0 || j >= list.length) break;
+        var tmp = list[i]; list[i] = list[j]; list[j] = tmp;
+        applyOrder(list); render(); break;
+      }
+      case 'med-sort-use': {
+        var now2 = Date.now(), uses = {};
+        state.doses.forEach(function (d) { if (now2 - d.t <= 30 * R.DAY && d.t <= now2) uses[d.medId] = (uses[d.medId] || 0) + 1; });
+        var cur = activeMeds();
+        var sorted = cur.slice().sort(function (x, y) { return (uses[y.id] || 0) - (uses[x.id] || 0) || cur.indexOf(x) - cur.indexOf(y); });
+        applyOrder(sorted); render();
+        toast('Ordenados por número de tomas en los últimos 30 días');
+        break;
+      }
       case 'unarchive': putMed(Object.assign({}, med(id), { archived: false })); render(); break;
       case 'edit-dose': doseSheet(id); break;
       case 'sel-day': ui.selDay = +b.dataset.day; ui.calMonth = R.startOfMonth(ui.selDay); render(); break;
