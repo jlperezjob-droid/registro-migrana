@@ -2,7 +2,7 @@
   'use strict';
   var R = window.RegMed;
   var KEY = 'regmed.v1';
-  var APP_VERSION = '2.4.0';
+  var APP_VERSION = '2.5.0';
   var COLORS = ['#6cc4b8', '#e3b14f', '#9b8cf0', '#e2706b', '#6aa8e8', '#d98ad0', '#9bc46c'];
 
   var view = document.getElementById('view');
@@ -530,11 +530,40 @@
       '<div class="chips" role="group" aria-label="Qué mostrar">' + FILTERS.map(function (x) {
         return '<button class="chip" data-act="h-filter" data-v="' + x[0] + '" aria-pressed="' + (f === x[0]) + '">' + x[1] + '</button>';
       }).join('') + '</div>';
-    h += H.mode === 'mes' ? monthView(f, idx, medsById, now) : yearView(f, idx, medsById, now);
+    var one = f === 'med' ? medFilter() : null;
+    if (f === 'med') h += medChips(one);
+    h += H.mode === 'mes' ? monthView(f, idx, medsById, now, one) : yearView(f, idx, medsById, now, one);
     if (periodOn()) h += periodCard(idx, now);
     h += dayDetail(idx, now);
     view.innerHTML = h;
   }
+
+  /* Filtro por un medicamento (dentro de «Medicación»): activos y archivados con tomas */
+  function medChoices() {
+    var used = {}; state.doses.forEach(function (d) { used[d.medId] = true; });
+    return histMeds(used);
+  }
+  function medFilter() {
+    return medChoices().filter(function (m) { return m.id === ui.hist.med; })[0] || null;
+  }
+  function medChips(one) {
+    var list = medChoices();
+    if (list.length < 2) return '';
+    return '<div class="chips sub" role="group" aria-label="Medicamento">' +
+      '<button class="chip" data-act="h-med" data-id="" aria-pressed="' + !one + '">Todos</button>' +
+      list.map(function (m) {
+        return '<button class="chip" data-act="h-med" data-id="' + esc(m.id) + '" aria-pressed="' + (one === m) + '" style="--c:' + esc(m.color) + '">' +
+               '<i class="lg-dot"></i><span>' + esc(m.name) + '</span></button>';
+      }).join('') + '</div>';
+  }
+  function dosesOf(c, one) { return one ? c.doses.filter(function (x) { return x.medId === one.id; }) : c.doses; }
+  // Texto negro o blanco según lo claro que sea el color del medicamento
+  function inkOn(hex) {
+    var m = /^#([0-9a-f]{6})$/i.exec(hex || ''); if (!m) return '#fff';
+    var L = [0, 2, 4].map(function (i) { var v = parseInt(m[1].substr(i, 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    return 0.2126 * L[0] + 0.7152 * L[1] + 0.0722 * L[2] > 0.179 ? '#111' : '#fff';
+  }
+  function medFill(one) { return ' style="--c:' + esc(one.color) + ';--ci:' + inkOn(one.color) + '"'; }
 
   function dots(list) {
     return list.slice(0, 6).map(function (x) { var mm = med(x.medId); return '<i style="--c:' + esc(mm ? mm.color : '#888') + '"></i>'; }).join('');
@@ -547,7 +576,7 @@
     return (c.period ? ' reg' : '') + (win[c.key] ? ' win' : '');
   }
 
-  function monthView(f, idx, medsById, now) {
+  function monthView(f, idx, medsById, now, one) {
     var today = R.startOfDay(now);
     var win = periodOn() ? R.windowKeys(R.periodRuns(state.days)) : {};
     var m0 = ui.calMonth, d0 = new Date(m0);
@@ -565,20 +594,26 @@
     for (var dd = 1; dd <= nDays; dd++) {
       var k = new Date(y, mo, dd).getTime();
       var c = R.dayCell(R.keyOf(y, mo, dd), state.days, idx, medsById);
-      var cls = (k === today ? 'today ' : '') + (k === ui.selDay ? (f === 'med' ? 'sel ' : 'selt ') : ''), inner = '';
-      if (f === 'med') inner = '<span class="dots">' + dots(c.doses) + '</span>';
+      var cls = (k === today ? 'today ' : '') + (k === ui.selDay ? (f === 'med' && !one ? 'sel ' : 'selt ') : ''), inner = '', sty = '';
+      var shown = dosesOf(c, one);
+      if (one) { if (shown.length) { cls += 'medday'; sty = medFill(one); if (shown.length > 1) inner = '<span class="sym">×' + shown.length + '</span>'; } }
+      else if (f === 'med') inner = '<span class="dots">' + dots(c.doses) + '</span>';
       else if (f === 'todo') { cls += 'tinted ' + painClass(c) + periodMarks(c, win); inner = '<span class="sym">' + esc(c.text) + '</span>'; }
       else if (f === 'dolor') { cls += 'tinted ' + (c.pain != null ? 'p' + c.pain : '') + periodMarks(c, win); }
       else { cls += 'tinted ' + vmClass(c); inner = '<span class="sym">' + vmText(c) + '</span>'; }
-      h += '<button data-act="sel-day" data-day="' + k + '" class="' + cls + '"' + (k > today ? ' disabled' : '') +
-           ' aria-label="' + fmtDayLong(k) + (c.text ? ', ' + c.text : '') + ', ' + plural(c.doses.length, 'toma', 'tomas') + '">' +
+      h += '<button data-act="sel-day" data-day="' + k + '" class="' + cls + '"' + sty + (k > today ? ' disabled' : '') +
+           ' aria-label="' + fmtDayLong(k) + (c.text && !one ? ', ' + c.text : '') + ', ' + plural(shown.length, 'toma', 'tomas') + (one ? ' de ' + esc(one.name) : '') + '">' +
            dd + inner + '</button>';
     }
     h += '</div>';
 
     var s = R.monthSummary(y, mo, state.days, idx, state.meds, now);
     var line;
-    if (f === 'med') {
+    if (one) {
+      var pm = s.perMed[one.id] || { doses: 0, days: 0 }, ov = R.medMonthValue(one, s);
+      line = '<b>' + esc(one.name) + '</b>: <span class="' + (ov.over ? 'over' : '') + '">' + plural(pm.doses, 'toma', 'tomas') + ' en ' + plural(pm.days, 'día', 'días') + '</span>' +
+             '<br>' + esc(limitText(one));
+    } else if (f === 'med') {
       var monthDoses = 0; Object.keys(s.perMed).forEach(function (id) { monthDoses += s.perMed[id].doses; });
       line = plural(monthDoses, 'toma', 'tomas') + ' · ' + plural(s.medDays, 'día con medicación', 'días con medicación') + ' este mes';
       var ids = Object.keys(s.perMed);
@@ -594,11 +629,13 @@
              ' · ' + plural(s.sinDolor, 'día sin dolor', 'días sin dolor') + (s.sinApuntar ? ' · ' + s.sinApuntar + ' sin apuntar' : '') +
              (periodOn() ? ' · Regla: ' + plural(s.period, 'día', 'días') : '');
     }
-    h += '<p class="meta" style="margin-top:12px">' + line + '</p>' + legend(f, s.perMed) + '</div>';
+    h += '<p class="meta" style="margin-top:12px">' + line + '</p>' + legend(f, s.perMed, one) + '</div>';
     return h;
   }
 
-  function legend(f, used) {
+  function legend(f, used, one) {
+    if (one) return '<p class="legend"><span><i class="lg" style="background:' + esc(one.color) + '"></i>Día con toma</span><span>' +
+      (ui.hist.mode === 'mes' ? '×2' : '2') + ' = dos tomas ese día</span></p>';
     if (f === 'med') {
       return '<p class="legend">' + histMeds(used).map(function (m) { return '<span><i class="lg-dot" style="--c:' + esc(m.color) + '"></i>' + esc(m.name) + '</span>'; }).join('') + '</p>';
     }
@@ -608,7 +645,7 @@
            (periodOn() ? '<span><i class="lg-reg"></i>Regla</span><span><i class="lg-win"></i>Ventana −2 a +3</span>' : '') + '</p>';
   }
 
-  function yearView(f, idx, medsById, now) {
+  function yearView(f, idx, medsById, now, one) {
     var H = ui.hist, y = H.year, today = R.startOfDay(now), todayKey = R.dayKey(now);
     var win = periodOn() ? R.windowKeys(R.periodRuns(state.days)) : {};
     var wide = window.innerWidth >= 640;
@@ -627,13 +664,14 @@
         if (d > new Date(y, m + 1, 0).getDate()) { h += '<td class="na"></td>'; return; }
         var key = R.keyOf(y, m, d), ms = R.keyToMs(key);
         if (key > todayKey) { h += '<td class="fut"></td>'; return; }
-        var c = R.dayCell(key, state.days, idx, medsById), cls = '', inner = '';
-        if (f === 'med') inner = dots(c.doses).replace(/<i /g, '<i class="yd" ');
+        var c = R.dayCell(key, state.days, idx, medsById), cls = '', inner = '', sty = '';
+        if (one) { var n = dosesOf(c, one).length; if (n) { cls = 'medday'; sty = medFill(one); if (n > 1) inner = n; } }
+        else if (f === 'med') inner = dots(c.doses).replace(/<i /g, '<i class="yd" ');
         else if (f === 'todo') { cls = painClass(c) + periodMarks(c, win); inner = esc(c.text); }
         else if (f === 'dolor') cls = (c.pain != null ? 'p' + c.pain : '') + periodMarks(c, win);
         else { cls = vmClass(c); inner = vmText(c); }
         if ((f === 'todo' || f === 'dolor') && periodOn() && c.period) inner += '<span class="rbar"></span>';
-        h += '<td data-act="sel-day" data-day="' + ms + '" class="' + cls + (ms === ui.selDay ? ' sel' : '') + (ms === today ? ' today' : '') + '">' + inner + '</td>';
+        h += '<td data-act="sel-day" data-day="' + ms + '" class="' + cls + (ms === ui.selDay ? ' sel' : '') + (ms === today ? ' today' : '') + '"' + sty + '>' + inner + '</td>';
       });
       h += '</tr>';
     }
@@ -641,7 +679,15 @@
     var sums = {}, used = {};
     cols.forEach(function (m) { sums[m] = R.monthSummary(y, m, state.days, idx, state.meds, now); Object.assign(used, sums[m].perMed); });
     var rows;
-    if (f === 'med') {
+    if (one) {
+      var byDays = one.limit && one.limit.unit === 'dias';
+      rows = [['Tomas', 'doses', !byDays], ['Días', 'days', byDays]].map(function (r) {
+        return [r[0], function (s) {
+          var v = R.medMonthValue(one, s), n = (s.perMed[one.id] || {})[r[1]] || 0;
+          return { t: n + (r[2] && v.limit ? '/' + v.limit : ''), over: r[2] && v.over };
+        }];
+      });
+    } else if (f === 'med') {
       rows = histMeds(used).map(function (mm) {
         return [mm.name.slice(0, 4), function (s) { var v = R.medMonthValue(mm, s); return { t: v.value + (v.limit ? '/' + v.limit : ''), over: v.over }; }];
       });
@@ -663,7 +709,7 @@
       });
       h += '</tr>';
     });
-    h += '</tbody></table>' + legend(f, used) + '</div>';
+    h += '</tbody></table>' + legend(f, used, one) + '</div>';
     return h;
   }
 
@@ -898,7 +944,11 @@
       case 'unarchive': putMed(Object.assign({}, med(id), { archived: false })); render(); break;
       case 'edit-dose': doseSheet(id); break;
       case 'sel-day': ui.selDay = +b.dataset.day; ui.calMonth = R.startOfMonth(ui.selDay); render(); break;
-      case 'h-mode': ui.hist.mode = b.dataset.v; if (b.dataset.v === 'anio') ui.hist.year = new Date(ui.selDay).getFullYear(); render(); break;
+      case 'h-mode':
+        // Si se está viendo un medicamento concreto, se mantiene al cambiar entre Mes y Año
+        if ((ui.hist.mode === 'mes' ? ui.hist.fMes : ui.hist.fAnio) === 'med' && medFilter()) ui.hist.fMes = ui.hist.fAnio = 'med';
+        ui.hist.mode = b.dataset.v; if (b.dataset.v === 'anio') ui.hist.year = new Date(ui.selDay).getFullYear(); render(); break;
+      case 'h-med': ui.hist.med = id || null; render(); break;
       case 'h-filter': if (ui.hist.mode === 'mes') ui.hist.fMes = b.dataset.v; else ui.hist.fAnio = b.dataset.v; render(); break;
       case 'yr-prev': ui.hist.year--; render(); break;
       case 'yr-next': ui.hist.year++; render(); break;

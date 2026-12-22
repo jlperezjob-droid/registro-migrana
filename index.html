@@ -219,6 +219,13 @@
   .chips::-webkit-scrollbar{display:none}
   .chip{flex:none;border:1px solid var(--line);background:transparent;border-radius:999px;padding:8px 11px;font-size:14px;cursor:pointer;white-space:nowrap}
   .chip[aria-pressed="true"]{background:var(--text);color:var(--bg);border-color:var(--text)}
+  .chips.sub{flex-wrap:wrap;overflow:visible;gap:6px;margin:8px 0 2px}
+  .chips.sub .chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:8px 11px;font-size:13px}
+  .chips.sub .chip[aria-pressed="true"]{background:var(--card2);color:var(--text);border-color:var(--text);font-weight:600}
+  .chips.sub .chip span{overflow:hidden;text-overflow:ellipsis}
+  .chips.sub .lg-dot{flex:none}
+  .cal button.medday{background:var(--c);color:var(--ci);font-weight:700}
+  .yr td.medday{background:var(--c);color:var(--ci)}
   .cal button.tinted{background:var(--card2);color:var(--text)}
   .cal button.tinted.p0{background:var(--p0);color:var(--p0t)} .cal button.tinted.p1{background:var(--p1);color:var(--p1t)}
   .cal button.tinted.p2{background:var(--p2);color:var(--p2t)} .cal button.tinted.p3{background:var(--p3);color:var(--p3t)}
