@@ -2,7 +2,7 @@
   'use strict';
   var R = window.RegMed;
   var KEY = 'regmed.v1';
-  var APP_VERSION = '2.5.0';
+  var APP_VERSION = '2.6.0';
   var COLORS = ['#6cc4b8', '#e3b14f', '#9b8cf0', '#e2706b', '#6aa8e8', '#d98ad0', '#9bc46c'];
 
   var view = document.getElementById('view');
@@ -22,6 +22,7 @@
       doses: [],
       days: {},                       // 'AAAA-MM-DD' → { pain, vomit, dizzy, note, by, at }
       config: { patientName: '' },    // compartido con la familia
+      midas: [],                      // cuestionarios MIDAS rellenados a mano: { id, date, a[5], total, grade, by, at }
       settings: { theme: 'oscuro', lastBackup: null }   // solo de este móvil
     };
   }
@@ -36,6 +37,9 @@
     s.settings = Object.assign({ theme: 'oscuro', lastBackup: null }, s.settings || {});
     s.days = s.days && typeof s.days === 'object' && !Array.isArray(s.days) ? s.days : {};
     s.config = Object.assign({ patientName: '' }, s.config || {});
+    s.midas = (Array.isArray(s.midas) ? s.midas : []).filter(function (f) {
+      return f && f.id && f.date && typeof f.total === 'number' && Array.isArray(f.a) && f.a.length === 5;
+    });
     s.meds.forEach(function (m, i) { if (m.order == null) m.order = i; });
     return s;
   }
@@ -64,6 +68,7 @@
 
   function med(id) { return state.meds.find(function (m) { return m.id === id; }); }
   function periodOn() { return !!(state.config && state.config.trackPeriod); }
+  function impactOn() { return !!(state.config && state.config.trackImpact); }
   function sortMeds(list) { return list.slice().sort(function (a, b) { return (a.order || 0) - (b.order || 0) || a.name.localeCompare(b.name); }); }
   function activeMeds() { return sortMeds(state.meds.filter(function (m) { return !m.archived; })); }
   // Activos y, además, los archivados que tienen tomas en lo que se está viendo (para la leyenda y los totales)
@@ -85,7 +90,7 @@
     toast(e && e.code === 'permission-denied' ? 'Tu usuario no tiene permiso para guardar en la familia' : 'No se ha podido sincronizar; se reintentará');
   }
   function plain(o) { var c = JSON.parse(JSON.stringify(o)); delete c.id; return c; }
-  function push(col, id, data) { if (cloud.on && window.RegSync) window.RegSync.put(col, id, data).catch(syncError); }
+  function push(col, id, data, merge) { if (cloud.on && window.RegSync) window.RegSync.put(col, id, data, merge).catch(syncError); }
   function pull(col, id) { if (cloud.on && window.RegSync) window.RegSync.del(col, id).catch(syncError); }
   function upsert(list, item) {
     var i = list.findIndex(function (x) { return x.id === item.id; });
@@ -96,13 +101,14 @@
   function putMed(m) { upsert(state.meds, m); save(); push('meds', m.id, plain(m)); }
   function delMed(id) { state.meds = state.meds.filter(function (m) { return m.id !== id; }); save(); pull('meds', id); }
   function putDay(key, patch) {
-    var next = Object.assign({ pain: null, vomit: false, dizzy: false, period: false, note: '' }, state.days[key] || {}, patch,
-                             { date: key, by: who(), at: Date.now() });
-    if (next.pain == null && !next.vomit && !next.dizzy && !next.period && !next.note) {
-      delete state.days[key]; save(); pull('days', key); return null;
-    }
-    state.days[key] = next; save(); push('days', key, next); return next;
+    var prev = state.days[key], meta = { date: key, by: who(), at: Date.now() };
+    var next = R.mergeDay(prev, patch, meta);
+    if (R.dayIsEmpty(next)) { delete state.days[key]; save(); pull('days', key); return null; }
+    // Si el día ya existía, solo se envía lo que cambia (el dolor y el impacto no se pisan entre móviles)
+    state.days[key] = next; save(); push('days', key, prev ? Object.assign({}, patch, meta) : next, !!prev); return next;
   }
+  function putMidas(f) { upsert(state.midas, f); save(); push('config', 'midas-' + f.id, plain(f)); }
+  function delMidas(id) { state.midas = state.midas.filter(function (f) { return f.id !== id; }); save(); pull('config', 'midas-' + id); }
   function putConfig(patch) { state.config = Object.assign({}, state.config, patch); save(); push('config', 'app', state.config); }
 
   /* ---------- Formato ---------- */
@@ -231,12 +237,26 @@
     if (trip.length) {
       h += '<p class="meta dc-r"><b>T</b> ' + trip.map(function (x) { return esc(med(x.medId).name) + ' a las ' + fmtTime(x.t); }).join(', ') + '</p>';
     }
+    if (impactOn()) h += impactBlock(key, c.status);
     h += '<div class="dc-foot">' +
       (c.text || c.pain === 0 ? '<span class="cellchip ' + painClass(c) + '">' + (c.text || 'Sin dolor') + '</span>' : '<span class="meta">Sin apuntar</span>') +
       '<span class="meta dc-by">' + (st.by ? 'Apuntado por ' + esc(st.by) + ' · ' + fmtTime(st.at) : '') + '</span>' +
       '<button class="btn ghost small" data-act="st-note" data-day="' + key + '">' + (c.note ? 'Ver nota' : 'Nota') + '</button></div>' +
       (c.note ? '<p class="meta dc-note">' + esc(c.note) + '</p>' : '') + '</article>';
     return h;
+  }
+  /* Impacto del dolor en el día (para la puntuación MIDAS) */
+  function impactBlock(key, st) {
+    var im = R.impactOf(st);
+    var btn = function (w, v, label, on) {
+      return '<button data-act="im" data-w="' + w + '" data-v="' + v + '" data-day="' + key + '" aria-pressed="' + on + '">' + label + '</button>';
+    };
+    return '<div class="impact" role="group" aria-label="Impacto del dolor de cabeza">' +
+      '<p class="im-q">¿Te ha afectado hoy el dolor de cabeza?</p>' +
+      '<span class="im-l">Clase o trabajo</span><div class="toggles">' + btn('clase', 'f', 'Falté', im.clase === 'f') + btn('clase', 'h', 'Rendí la mitad o menos', im.clase === 'h') + '</div>' +
+      '<span class="im-l">Tareas de casa</span><div class="toggles">' + btn('casa', 'f', 'No pude', im.casa === 'f') + btn('casa', 'h', 'Rendí la mitad o menos', im.casa === 'h') + '</div>' +
+      '<span class="im-l">Planes familiares, sociales o de ocio</span><div class="toggles one">' + btn('planes', '1', 'Me los perdí', im.planes) + '</div>' +
+      '<div class="toggles one im-none">' + btn('nada', '1', 'Hoy no me ha afectado', im.nada) + '</div></div>';
   }
   function painClass(c) { return c.pain != null ? 'p' + c.pain : (c.vomit && c.dizzy ? 'pvm' : c.vomit ? 'pv' : c.dizzy ? 'pm' : ''); }
   function noteSheet(key) {
@@ -534,6 +554,7 @@
     if (f === 'med') h += medChips(one);
     h += H.mode === 'mes' ? monthView(f, idx, medsById, now, one) : yearView(f, idx, medsById, now, one);
     if (periodOn()) h += periodCard(idx, now);
+    if (impactOn()) h += midasCard(now);
     h += dayDetail(idx, now);
     view.innerHTML = h;
   }
@@ -733,6 +754,71 @@
     return h;
   }
 
+  function fmtDateFull(ms) { return new Date(ms).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' }); }
+  var GRADE_PILL = ['', 'ok', 'warn', 'warn', 'bad'];
+  function midasCard(now) {
+    var m = R.midasAuto(state.days, now);
+    var forms = state.midas.slice().sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (b.at || 0) - (a.at || 0); });
+    var h = '<div class="card midas"><b>Impacto (MIDAS)</b> <span class="meta">· del ' + fmtDayShort(m.from) + ' al ' + fmtDayShort(m.to) + ' (90 días)</span>' +
+      '<div class="midas-total"><b>' + m.total + '</b><span class="meta">' + (m.total === 1 ? 'punto' : 'puntos') + '</span>' +
+      '<span class="pill ' + GRADE_PILL[m.grade.n] + '">' + m.grade.label + '</span></div><div class="midas-rows">';
+    R.MIDAS_LABELS.forEach(function (l, i) { h += '<div><span>' + (i + 1) + '. ' + l + '</span><b>' + m.q[i] + '</b></div>'; });
+    h += '</div><p class="meta">' + m.logged + ' de ' + m.span + ' días apuntados</p>';
+    if (m.partial) h += '<p class="midas-warn">Cálculo parcial: la puntuación real puede ser mayor.</p>';
+    h += '<div class="midas-manual"><b>Último cuestionario rellenado a mano</b>';
+    if (forms.length) {
+      var f = forms[0];
+      h += '<p class="meta">' + fmtDateFull(R.keyToMs(f.date)) + ': <b>' + f.total + '</b> ' + (f.total === 1 ? 'punto' : 'puntos') + ' · ' + R.midasGrade(f.total).label +
+           '<br>Respuestas 1 a 5: ' + f.a.join(' · ') + ' días</p>';
+    } else h += '<p class="meta">Todavía no has rellenado ninguno. Es aparte del cálculo de arriba y no se mezcla con él.</p>';
+    h += '</div><button class="btn soft block" data-act="midas-form">Rellenar cuestionario MIDAS</button>';
+    if (forms.length) {
+      h += '<details class="midas-list"><summary>Cuestionarios guardados (' + forms.length + ')</summary>';
+      forms.forEach(function (x) {
+        h += '<div class="item"><span class="txt"><b>' + fmtDateFull(R.keyToMs(x.date)) + '</b><span>' + x.total + ' ' + (x.total === 1 ? 'punto' : 'puntos') + ' · ' +
+             R.midasGrade(x.total).label + ' · ' + x.a.join(' · ') + (x.by ? ' · ' + esc(x.by) : '') + '</span></span>' +
+             '<button class="btn ghost small" data-act="midas-del" data-id="' + esc(x.id) + '">Borrar</button></div>';
+      });
+      h += '</details>';
+    }
+    return h + '<p class="hint" style="margin:12px 0 0">Orientativo. La valoración corresponde a tu neurólogo.</p></div>';
+  }
+  var MIDAS_QS = [
+    '¿Cuántos días no pudiste ir a clase o al trabajo por el dolor de cabeza?',
+    '¿En cuántos días más rendiste la mitad o menos en clase o en el trabajo? No cuentes los días de la pregunta 1.',
+    '¿Cuántos días no pudiste hacer las tareas de casa por el dolor de cabeza?',
+    '¿En cuántos días más rendiste la mitad o menos en las tareas de casa? No cuentes los días de la pregunta 3.',
+    '¿Cuántos días te perdiste planes familiares, sociales o de ocio por el dolor de cabeza?'
+  ];
+  function midasSheet() {
+    var h = '<h3>Cuestionario MIDAS</h3>' +
+      '<p class="meta">Piensa en los <b>últimos 3 meses</b> (90 días) y escribe cuántos días fueron, de 0 a 90. ' +
+      'Un día que cuentes en la pregunta 1 no lo repitas en la 2, ni uno de la 3 en la 4 (por eso 1 + 2 y 3 + 4 no pueden pasar de 90).</p>';
+    MIDAS_QS.forEach(function (q, i) {
+      h += '<label><span class="lbl">' + (i + 1) + '. ' + q + '</span><input type="number" name="q' + i + '" min="0" max="90" step="1" inputmode="numeric" placeholder="0"></label>';
+    });
+    h += '<p class="meta midas-live" aria-live="polite"></p><p class="err" hidden></p>' +
+      '<div class="sheet-actions"><button type="button" class="btn primary" data-s="save">Guardar</button>' +
+      '<button type="button" class="btn ghost" data-s="cancel">Cancelar</button></div>';
+    var read = function (root) { return [0, 1, 2, 3, 4].map(function (i) { return root.querySelector('[name=q' + i + ']').value; }); };
+    openSheet(h, {
+      save: function () {
+        var root = sheet.querySelector('.sheet'), err = root.querySelector('.err');
+        var r = R.midasCheck(read(root));
+        if (!r.ok) { err.textContent = r.error; err.hidden = false; root.querySelector('[name=q' + r.field + ']').focus(); return; }
+        putMidas({ id: uid(), date: R.dayKey(Date.now()), a: r.a, total: r.total, grade: r.grade.n, by: who(), at: Date.now() });
+        closeSheet(); render(); toast('Cuestionario guardado: ' + plural(r.total, 'punto', 'puntos') + ' · ' + r.grade.label);
+      }
+    }, function (root) {
+      var live = root.querySelector('.midas-live'), err = root.querySelector('.err');
+      root.addEventListener('input', function () {
+        var r = R.midasCheck(read(root));
+        live.textContent = r.ok ? 'Total: ' + plural(r.total, 'punto', 'puntos') + ' · ' + r.grade.label : '';
+        err.hidden = true;
+      });
+    });
+  }
+
   function dayDetail(idx, now) {
     var today = R.startOfDay(now);
     var key = R.dayKey(ui.selDay);
@@ -771,7 +857,11 @@
       '<div class="item"><span class="txt"><b>Registrar la regla</b><span>' +
       (periodOn() ? 'Activado: botón R en «Estado de hoy», marcas en el historial y página «Migraña y regla» en el informe.'
                   : 'Añade el botón R en «Estado de hoy» y relaciona la regla con el dolor en el historial y en el informe.') +
-      '</span></span><button class="btn ' + (periodOn() ? 'ghost' : 'soft') + ' small" data-act="toggle-period">' + (periodOn() ? 'Desactivar' : 'Activar') + '</button></div></div>';
+      '</span></span><button class="btn ' + (periodOn() ? 'ghost' : 'soft') + ' small" data-act="toggle-period">' + (periodOn() ? 'Desactivar' : 'Activar') + '</button></div>' +
+      '<div class="item im-opt"><span class="txt"><b>Impacto diario (MIDAS)</b><span>' +
+      (impactOn() ? 'Activado: «¿Te ha afectado hoy el dolor de cabeza?» en «Estado de hoy», tarjeta «Impacto (MIDAS)» en el historial y página en el informe.'
+                  : 'Apunta si el dolor ha afectado a clase o trabajo, casa y ocio, y calcula la puntuación MIDAS de los últimos 90 días.') +
+      '</span></span><button class="btn ' + (impactOn() ? 'ghost' : 'soft') + ' small" data-act="toggle-impact">' + (impactOn() ? 'Desactivar' : 'Activar') + '</button></div></div>';
 
     h += '<div class="section-title">Medicamentos</div><div class="card stack">';
     var act = activeMeds();
@@ -848,7 +938,7 @@
   function stamp() { var d = new Date(), p = R.pad; return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
 
   function exportJson() {
-    var data = { meds: state.meds, doses: state.doses, days: state.days, config: state.config, settings: { theme: state.settings.theme },
+    var data = { meds: state.meds, doses: state.doses, days: state.days, config: state.config, midas: state.midas, settings: { theme: state.settings.theme },
                  exportedAt: new Date().toISOString(), app: 'registro-migrana', appVersion: APP_VERSION };
     deliverFile('registro-migrana-' + stamp() + '.json', 'application/json', JSON.stringify(data, null, 1)).then(function (ok) {
       if (ok) { state.settings.lastBackup = Date.now(); save(); render(); toast('Copia guardada'); }
@@ -873,8 +963,9 @@
       if (!isValidState(s)) { toast('Ese archivo no es una copia válida'); return; }
       if (cloud.on && cloud.fam) {
         confirmSheet('¿Añadir los datos de la copia?', 'Se añadirán ' + plural(s.doses.length, 'toma', 'tomas') + ' y ' +
-          plural(Object.keys(s.days || {}).length, 'día apuntado', 'días apuntados') + ' al registro de la familia. Lo que ya está no se borra.', 'Añadir', function () {
-            window.RegSync.uploadAll(cloud.fam.id, { meds: s.meds, doses: s.doses, days: s.days || {} })
+          plural(Object.keys(s.days || {}).length, 'día apuntado', 'días apuntados') +
+          (Array.isArray(s.midas) && s.midas.length ? ' y ' + plural(s.midas.length, 'cuestionario MIDAS', 'cuestionarios MIDAS') : '') + ' al registro de la familia. Lo que ya está no se borra.', 'Añadir', function () {
+            window.RegSync.uploadAll(cloud.fam.id, { meds: s.meds, doses: s.doses, days: s.days || {}, midas: Array.isArray(s.midas) ? s.midas : [] })
               .then(function () { toast('Datos añadidos'); }, syncError);
           });
         return;
@@ -882,7 +973,7 @@
       confirmSheet('¿Restaurar la copia?', 'Se sustituirán los datos actuales (' + plural(state.doses.length, 'toma', 'tomas') +
         ') por los de la copia (' + plural(s.doses.length, 'toma', 'tomas') + ').', 'Restaurar', function () {
           var keep = state.settings;
-          state = normalize({ meds: s.meds, doses: s.doses, days: s.days, config: s.config, settings: Object.assign({}, keep, { theme: (s.settings || {}).theme || keep.theme }) });
+          state = normalize({ meds: s.meds, doses: s.doses, days: s.days, config: s.config, midas: s.midas, settings: Object.assign({}, keep, { theme: (s.settings || {}).theme || keep.theme }) });
           save(); applyTheme(); render(); toast('Copia restaurada');
         });
     });
@@ -975,6 +1066,27 @@
         }
         break;
       case 'st-note': noteSheet(b.dataset.day); break;
+      case 'im': {
+        var imKey = b.dataset.day;
+        putDay(imKey, R.impactToggle(state.days[imKey], b.dataset.w, b.dataset.v)); render(); break;
+      }
+      case 'toggle-impact':
+        if (impactOn()) {
+          confirmSheet('¿Desactivar el impacto diario (MIDAS)?', 'Se ocultarán los botones, la tarjeta del historial y la página del informe. Lo ya apuntado no se borra y vuelve a verse si lo activas de nuevo.',
+            'Desactivar', function () { putConfig({ trackImpact: false }); render(); });
+        } else {
+          confirmSheet('¿Activar el impacto diario (MIDAS)?', 'Apuntar cómo afecta el dolor de cabeza a los estudios, el trabajo, la casa y el ocio es guardar datos de salud' + (cloud.on ? ', que verán todos los miembros de la familia' : '') +
+            '. Actívalo solo si la persona cuyo registro lleváis está de acuerdo. Con lo que se apunte cada día, la app calcula de forma orientativa la puntuación MIDAS de los últimos 90 días; la valoración corresponde al neurólogo.',
+            'Activar', function () { putConfig({ trackImpact: true }); render(); toast('Impacto diario activado'); });
+        }
+        break;
+      case 'midas-form': midasSheet(); break;
+      case 'midas-del': {
+        var mf = state.midas.find(function (x) { return x.id === id; }); if (!mf) break;
+        confirmSheet('¿Borrar este cuestionario?', 'Cuestionario del ' + fmtDay(R.keyToMs(mf.date)) + ' (' + plural(mf.total, 'punto', 'puntos') + '). No se puede deshacer.',
+          'Borrar', function () { delMidas(id); render(); toast('Cuestionario borrado'); }, true);
+        break;
+      }
       case 'login': loginSheet(); break;
       case 'fam-start': case 'fam-cancel-req': case 'fam-approve': case 'fam-reject': case 'fam-admin': case 'fam-remove':
       case 'fam-code-share': case 'fam-code-change': case 'fam-leave': case 'fam-delete': case 'account-delete':
@@ -1106,9 +1218,9 @@
       var nDays = Object.keys(state.days).length;
       if (!remote.meds.length && !remote.doses.length) {
         // Familia nueva: se estrena con todo lo que hay en este móvil
-        return api.uploadAll(fid, { meds: state.meds, doses: state.doses, days: state.days, config: state.config });
+        return api.uploadAll(fid, { meds: state.meds, doses: state.doses, days: state.days, config: state.config, midas: state.midas });
       }
-      if (!state.doses.length && !nDays) return null;
+      if (!state.doses.length && !nDays && !state.midas.length) return null;
       return askSheet('¿Añadir lo apuntado en este móvil?',
         'Este móvil tiene ' + plural(state.doses.length, 'toma', 'tomas') + ' y ' + plural(nDays, 'día apuntado', 'días apuntados') +
         '. ¿Los añadimos al registro de la familia? Si ya estaban apuntados en otro móvil, saldrían repetidos.',
@@ -1138,7 +1250,9 @@
       if (!r || (l.at || 0) > (r.at || 0)) days[k] = l;
     });
     var config = remote.config && remote.config.patientName ? null : local.config;
-    return { meds: meds, doses: doses, days: days, config: config };
+    var remoteMidas = {}; (remote.midas || []).forEach(function (f) { remoteMidas[f.id] = true; });
+    var midas = local.midas.filter(function (f) { return !remoteMidas[f.id]; });
+    return { meds: meds, doses: doses, days: days, config: config, midas: midas };
   }
 
   function applyRemote(kind, data) {
@@ -1147,6 +1261,7 @@
     else if (kind === 'doses') state.doses = data;
     else if (kind === 'days') { var o = {}; data.forEach(function (d) { o[d.date || d.id] = d; }); state.days = o; }
     else if (kind === 'config') state.config = Object.assign({ patientName: '' }, data);
+    else if (kind === 'midas') state.midas = data.filter(function (f) { return f && Array.isArray(f.a) && f.date; });
     save(); scheduleRender();
   }
 
@@ -1157,7 +1272,7 @@
     openSheet('<h3>Compartir con tu familia</h3>' +
       '<p class="meta">Crea una familia nueva o pide entrar en la de otra persona con su código.</p>' +
       '<label><span class="lbl">Tu nombre (lo verán los demás)</span><input type="text" name="nm" maxlength="30" value="' + esc(who() || '') + '" placeholder="Ej.: Mamá"></label>' +
-      (needConsent ? '<div class="consent"><p class="meta">Lo que apuntéis (medicación, dolor, vómitos, mareo, regla y notas) son <b>datos de salud</b>. ' +
+      (needConsent ? '<div class="consent"><p class="meta">Lo que apuntéis (medicación, dolor, vómitos, mareo, regla, impacto en estudios, trabajo y ocio, y notas) son <b>datos de salud</b>. ' +
         'Se guardan en servidores de Google en la Unión Europea y solo los ven los miembros aprobados de tu familia. ' +
         '<a href="privacidad.html" target="_blank" rel="noopener">Política de privacidad</a> · <a href="aviso-legal.html" target="_blank" rel="noopener">Aviso legal</a></p>' +
         '<label class="check"><input type="checkbox" name="ok"> He leído la política de privacidad y doy mi consentimiento explícito para que se traten estos datos de salud (míos o de la persona a mi cargo) para compartir el registro con mi familia.</label></div>' : '') +
@@ -1470,6 +1585,7 @@
     }).join('') + '<option value="r:3">Últimos 3 meses</option><option value="r:6">Últimos 6 meses</option><option value="r:12">Últimos 12 meses</option>';
     var pages = [['papel', 'Calendario (como el papel)'], ['med', 'Calendario de medicación'], ['dolor', 'Solo dolor'], ['vm', 'Vómitos y mareo']];
     if (periodOn()) pages.push(['regla', 'Migraña y regla']);
+    if (impactOn()) pages.push(['midas', 'Impacto en la vida diaria (MIDAS)']);
     pages.push(['resumen', 'Resumen por meses y notas']);
     openSheet('<h3>Informe para el neurólogo</h3>' +
       '<label><span class="lbl">Nombre de la paciente</span><input type="text" name="pn" maxlength="60" value="' + esc(state.config.patientName) + '"></label>' +
@@ -1492,7 +1608,7 @@
           b.disabled = true; b.textContent = 'Creando…';
           loadScript('vendor/jspdf.umd.min.js').then(function () { return loadScript('pdf.js'); }).then(function () {
             var blob = window.RegPDF.build({ state: state, months: months, pages: sel, patientName: pn, now: Date.now(),
-              periodLabel: p[0] === 'y' ? 'Año ' + p[1] : 'Últimos ' + p[1] + ' meses', trackPeriod: periodOn() });
+              periodLabel: p[0] === 'y' ? 'Año ' + p[1] : 'Últimos ' + p[1] + ' meses', trackPeriod: periodOn(), trackImpact: impactOn() });
             closeSheet();
             return deliverFile('informe-migrana-' + stamp() + '.pdf', 'application/pdf', blob);
           }).catch(function (e) {

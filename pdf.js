@@ -1,6 +1,6 @@
 /*
  * Informe PDF para el neurólogo (A4 horizontal), generado en el móvil con jsPDF.
- * Páginas: calendario como el papel, medicación, solo dolor, vómitos y mareo, resumen mensual y notas.
+ * Páginas: calendario como el papel, medicación, solo dolor, vómitos y mareo, regla, impacto (MIDAS), resumen mensual y notas.
  */
 (function () {
   'use strict';
@@ -267,6 +267,71 @@
         doc.setFontSize(7.5); ink(doc, MUTED);
         doc.text('Día del ciclo (1 = primer día de la regla)', gx + 10 + (gw - 10) / 2, gy + gh + 8, { align: 'center' });
       }
+    }
+
+    if (o.pages.midas && o.trackImpact) {
+      header('Impacto en la vida diaria (MIDAS)', 'Días de los últimos 3 meses en que el dolor de cabeza afectó a clase o trabajo, a las tareas de casa y al ocio.');
+      var mLast = months[months.length - 1];
+      var repEnd = new Date(mLast.y, mLast.m + 1, 0).getTime();      // fecha final del informe
+      var mAuto = R.midasAuto(st.days, Math.min(repEnd, now));      // sin pasar de hoy: los días futuros no se pueden apuntar
+      var mForm = (st.midas || []).filter(function (f) { return f && f.date <= R.dayKey(repEnd) && f.a && f.a.length === 5; })
+        .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (b.at || 0) - (a.at || 0); })[0] || null;
+      var pw = (PW - 2 * M - 10) / 2, xl = M, xr = M + pw + 10, top0 = M + 24, rw = 24;
+      var mText = function (x, y, txt, bold, size, color, w) {
+        doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(size || 9); ink(doc, color || INK);
+        var ls = doc.splitTextToSize(txt, w || pw); doc.text(ls, x, y);
+        return y + ls.length * ((size || 9) * 0.42) + 1.6;
+      };
+      // Tabla de 5 apartados + total + grado; devuelve la y donde acaba
+      var mTable = function (x, y, vals, total, grade) {
+        doc.setLineWidth(0.15); draw(doc, GRID);
+        fill(doc, '#F6F4F0'); doc.rect(x, y, pw - rw, 6.5, 'FD'); doc.rect(x + pw - rw, y, rw, 6.5, 'FD');
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(8); ink(doc, INK);
+        doc.text('Apartado', x + 2, y + 3.3, { baseline: 'middle' });
+        doc.text('Días', x + pw - rw / 2, y + 3.3, { align: 'center', baseline: 'middle' });
+        y += 6.5;
+        R.MIDAS_LABELS.forEach(function (lab, i) {
+          var ls = doc.splitTextToSize((i + 1) + '. ' + lab, pw - rw - 4), h = Math.max(7, ls.length * 3.8 + 3);
+          doc.rect(x, y, pw - rw, h); doc.rect(x + pw - rw, y, rw, h);
+          doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); ink(doc, INK);
+          doc.text(ls, x + 2, y + h / 2 - (ls.length - 1) * 1.9, { baseline: 'middle' });
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+          doc.text(String(vals[i]), x + pw - rw / 2, y + h / 2, { align: 'center', baseline: 'middle' });
+          y += h;
+        });
+        // Total y grado: etiqueta corta a la izquierda y el valor en una celda ancha
+        [['Total', total + (total === 1 ? ' punto' : ' puntos')], ['Grado', grade.label]].forEach(function (r) {
+          fill(doc, '#F6F4F0'); doc.rect(x, y, 30, 7.5, 'FD'); doc.rect(x + 30, y, pw - 30, 7.5, 'FD');
+          doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); ink(doc, INK);
+          doc.text(r[0], x + 2, y + 3.8, { baseline: 'middle' });
+          ink(doc, r[0] === 'Grado' && grade.n === 4 ? RED : INK);
+          doc.text(r[1], x + 32, y + 3.8, { baseline: 'middle' });
+          y += 7.5;
+        });
+        return y + 3;
+      };
+      // Izquierda: cálculo con el registro diario
+      var yl = mText(xl, top0, 'Cálculo del registro diario', true, 11);
+      yl = mText(xl, yl, 'Periodo: ' + fmtDate(mAuto.from) + ' – ' + fmtDate(mAuto.to) + ' (' + mAuto.span + ' días naturales, incluido el último)', false, 8.5, MUTED);
+      yl = mTable(xl, yl + 1, mAuto.q, mAuto.total, mAuto.grade);
+      yl = mText(xl, yl + 1, 'Días apuntados: ' + mAuto.logged + ' de ' + mAuto.span, true, 9.5);
+      yl = mText(xl, yl, 'Días con dolor en el periodo: ' + mAuto.painDays, false, 9);
+      if (mAuto.partial) {
+        yl = mText(xl, yl + 1, 'Cálculo parcial: la puntuación real puede ser mayor.', true, 9.5, RED);
+        yl = mText(xl, yl, 'Un día sin apuntar no se cuenta como un día sin impacto: solo suman los días en que se marcó el impacto.', false, 8, MUTED);
+      }
+      // Derecha: último cuestionario rellenado a mano (aparte, nunca mezclado con el cálculo)
+      var yr = mText(xr, top0, 'Cuestionario rellenado a mano', true, 11);
+      if (mForm) {
+        yr = mText(xr, yr, 'Respondido a mano el ' + fmtDate(R.keyToMs(mForm.date)), false, 8.5, MUTED);
+        yr = mTable(xr, yr + 1, mForm.a, mForm.total, R.midasGrade(mForm.total));
+        yr = mText(xr, yr + 1, 'Respuestas sobre los 3 meses anteriores a esa fecha. No se mezcla con el cálculo del registro diario.', false, 8, MUTED);
+      } else {
+        yr = mText(xr, yr + 1, 'No hay ningún cuestionario rellenado a mano con fecha igual o anterior al final del informe.', false, 9, MUTED);
+      }
+      var yb = Math.max(yl, yr) + 6;
+      yb = mText(M, yb, 'Grados: 0-5 mínima o ninguna · 6-10 leve · 11-20 moderada · 21 o más grave.', false, 8.5, MUTED, PW - 2 * M);
+      mText(M, yb, 'Orientativo. La valoración corresponde al neurólogo.', true, 8.5, MUTED, PW - 2 * M);
     }
 
     if (o.pages.resumen) {

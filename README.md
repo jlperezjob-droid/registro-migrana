@@ -10,6 +10,9 @@ App web para el móvil (PWA) que lleva la cuenta de la medicación para la migra
 - **Un solo medicamento**: dentro del filtro Medicación, tanto en mes como en año, se elige un medicamento y se colorean solo sus días, con sus tomas, días y límite.
 - **Medicamentos**: en Ajustes se ordenan con las flechas ↑↓ o con «Ordenar por uso (últimos 30 días)»; el orden se comparte con la familia.
   Un medicamento con tomas no se borra: se archiva (sale de Hoy, pero sus tomas siguen en el historial y en el informe) y se puede recuperar.
+- **Impacto diario (MIDAS)** (opcional, se activa en Ajustes): en «Estado de hoy», «¿Te ha afectado hoy el dolor de cabeza?» (clase o trabajo, casa, planes y «Hoy no me ha afectado»);
+  tarjeta «Impacto (MIDAS)» en el historial con la puntuación de los últimos 90 días calculada con lo apuntado (y cuántos días están apuntados), cuestionario MIDAS manual aparte,
+  y página «Impacto en la vida diaria (MIDAS)» en el informe. Orientativo: la valoración corresponde al neurólogo. Los cuestionarios manuales se guardan en `config/midas-ID`.
 - **Regla** (opcional, se activa en Ajustes): botón R en el estado del día, raya roja y ventana de −2 a +3 días en los calendarios,
   tarjeta «Regla y dolor» en el historial y página «Migraña y regla» en el informe (dolor dentro y fuera de la ventana, ciclos y gráfica por día del ciclo).
 - **Informe PDF para el neurólogo**: calendario como el papel, medicación, solo dolor, vómitos y mareo, y resumen mensual con límites y notas.

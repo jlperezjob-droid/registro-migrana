@@ -8,7 +8,8 @@
  *   familias/{fid}                        → { nombre, codigo, admins[], miembros[], perfiles{uid:{nombre,email}} }
  *   familias/{fid}/solicitudes/{uid}      → { nombre, email, estado: pendiente|aprobada|rechazada, at }
  *   familias/{fid}/meds|doses|days/{id}   → datos del registro
- *   familias/{fid}/config/app             → { patientName }
+ *   familias/{fid}/config/app             → { patientName, trackPeriod, trackImpact }
+ *   familias/{fid}/config/midas-{id}      → cuestionario MIDAS rellenado a mano { date, a[5], total, grade }
  */
 const cfg = window.FIREBASE_CONFIG;
 const announce = () => window.dispatchEvent(new Event('regsync-ready'));
@@ -56,6 +57,15 @@ async function start() {
   }
 
   const rows = (snap) => snap.docs.map((d) => Object.assign({ id: d.id }, d.data()));
+  // La colección config tiene el documento «app» y un documento «midas-ID» por cada cuestionario MIDAS manual
+  const splitConfig = (list) => {
+    const config = {}, midas = [];
+    list.forEach((r) => {
+      if (r.id === 'app') { Object.assign(config, r); delete config.id; }
+      else if (r.id.indexOf('midas-') === 0) midas.push(Object.assign({}, r, { id: r.id.slice(6) }));
+    });
+    return { config, midas };
+  };
   const strip = (o) => { const c = JSON.parse(JSON.stringify(o)); delete c.id; return c; };
   const DATA = ['meds', 'doses', 'days', 'config'];
   // Se sincronizan el año anterior y el actual (suficiente para la app y el informe anual)
@@ -208,7 +218,8 @@ async function start() {
     },
 
     /* ---------- Datos del registro de la familia ---------- */
-    put: (col, id, data) => setDoc(sub(api.familia, col, id), data),
+    // merge: solo se escriben los campos dados (así dos móviles que cambian cosas distintas de un mismo día no se pisan)
+    put: (col, id, data, merge) => (merge ? setDoc(sub(api.familia, col, id), data, { merge: true }) : setDoc(sub(api.familia, col, id), data)),
     del: (col, id) => deleteDoc(sub(api.familia, col, id)),
     async fetchAll(fid) {
       const c = cutoff();
@@ -216,15 +227,17 @@ async function start() {
         getDocs(collection(db, 'familias', fid, 'meds')),
         getDocs(query(collection(db, 'familias', fid, 'doses'), where('t', '>=', c.ms))),
         getDocs(query(collection(db, 'familias', fid, 'days'), where('date', '>=', c.key))),
-        getDoc(sub(fid, 'config', 'app'))
+        getDocs(collection(db, 'familias', fid, 'config'))
       ]);
-      return { meds: rows(m), doses: rows(d), days: rows(dy), config: cf.exists() ? cf.data() : null };
+      const cfg2 = splitConfig(rows(cf));
+      return { meds: rows(m), doses: rows(d), days: rows(dy), config: Object.keys(cfg2.config).length ? cfg2.config : null, midas: cfg2.midas };
     },
     async uploadAll(fid, data) {
       const ops = [];
       (data.meds || []).forEach((m) => ops.push(['set', sub(fid, 'meds', m.id), strip(m)]));
       (data.doses || []).forEach((d) => ops.push(['set', sub(fid, 'doses', d.id), strip(d)]));
       Object.keys(data.days || {}).forEach((k) => ops.push(['set', sub(fid, 'days', k), Object.assign(strip(data.days[k]), { date: k })]));
+      (data.midas || []).forEach((m) => ops.push(['set', sub(fid, 'config', 'midas-' + m.id), strip(m)]));
       if (data.config) ops.push(['set', sub(fid, 'config', 'app'), strip(data.config)]);
       return commitAll(ops);
     },
@@ -239,7 +252,11 @@ async function start() {
       unsub.push(onSnapshot(collection(db, 'familias', fid, 'meds'), (s) => api.emit('meds', rows(s)), err));
       unsub.push(onSnapshot(query(collection(db, 'familias', fid, 'doses'), where('t', '>=', c.ms)), (s) => api.emit('doses', rows(s)), err));
       unsub.push(onSnapshot(query(collection(db, 'familias', fid, 'days'), where('date', '>=', c.key)), (s) => api.emit('days', rows(s)), err));
-      unsub.push(onSnapshot(sub(fid, 'config', 'app'), (s) => api.emit('config', s.exists() ? s.data() : {}), err));
+      unsub.push(onSnapshot(collection(db, 'familias', fid, 'config'), (s) => {
+        const c = splitConfig(rows(s));
+        api.emit('config', c.config);
+        api.emit('midas', c.midas);
+      }, err));
     },
     stop() { unsub.forEach((u) => u()); unsub = []; api.familia = null; }
   };

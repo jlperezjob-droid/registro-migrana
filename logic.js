@@ -351,7 +351,104 @@
     return res;
   }
 
+  /* ---------- Impacto diario y puntuación MIDAS ---------- */
+  // Campos del día: imClase y imCasa ('f' = falté / no pude · 'h' = rendí la mitad o menos · null), imPlanes (bool), imNada (bool).
+  var MIDAS_DAYS = 90;
+  var MIDAS_LABELS = [
+    'Días que faltó a clase o al trabajo',
+    'Días que rindió la mitad o menos en clase o en el trabajo',
+    'Días que no pudo hacer las tareas de casa',
+    'Días que rindió la mitad o menos en las tareas de casa',
+    'Días que se perdió planes familiares, sociales o de ocio'
+  ];
+  var MIDAS_GRADES = [
+    { n: 1, label: 'Mínima o ninguna', max: 5 }, { n: 2, label: 'Leve', max: 10 },
+    { n: 3, label: 'Moderada', max: 20 }, { n: 4, label: 'Grave', max: Infinity }
+  ];
+
+  /** Un día se guarda como un objeto parcial; esto da siempre la misma forma para leer el impacto. */
+  function impactOf(st) {
+    st = st || {};
+    return {
+      clase: st.imClase === 'f' || st.imClase === 'h' ? st.imClase : null,
+      casa: st.imCasa === 'f' || st.imCasa === 'h' ? st.imCasa : null,
+      planes: !!st.imPlanes, nada: !!st.imNada
+    };
+  }
+
+  /**
+   * Qué cambia al tocar un botón del impacto. Devuelve solo los campos de impacto que se modifican
+   * (el dolor, V, M, R, la nota y las tomas no se tocan nunca).
+   * what: 'clase' | 'casa' (val 'f' o 'h') · 'planes' · 'nada'
+   */
+  function impactToggle(st, what, val) {
+    var im = impactOf(st);
+    if (what === 'nada') {
+      return im.nada ? { imNada: false } : { imClase: null, imCasa: null, imPlanes: false, imNada: true };
+    }
+    var p = { imNada: false };
+    if (what === 'clase') p.imClase = im.clase === val ? null : val;
+    else if (what === 'casa') p.imCasa = im.casa === val ? null : val;
+    else if (what === 'planes') p.imPlanes = !im.planes;
+    return p;
+  }
+
+  /** Une lo que ya había del día con el cambio; los campos que no se mencionan se conservan tal cual. */
+  function mergeDay(prev, patch, meta) {
+    return Object.assign({ pain: null, vomit: false, dizzy: false, period: false, note: '' }, prev || {}, patch, meta);
+  }
+  function dayIsEmpty(d) {
+    var im = impactOf(d);
+    return d.pain == null && !d.vomit && !d.dizzy && !d.period && !d.note && !im.clase && !im.casa && !im.planes && !im.nada;
+  }
+
+  function midasGrade(total) {
+    for (var i = 0; i < MIDAS_GRADES.length; i++) if (total <= MIDAS_GRADES[i].max) return { n: MIDAS_GRADES[i].n, label: MIDAS_GRADES[i].label };
+    return { n: 4, label: 'Grave' };
+  }
+
+  /**
+   * MIDAS calculado con el registro diario: 90 días naturales (hoy o la fecha final, incluida) según la fecha local.
+   * Un día cuenta como apuntado si tiene alguna marca de impacto, «no me ha afectado» o el dolor apuntado como «sin dolor».
+   * Si un día tuviera marcas y «no me ha afectado» a la vez (dos móviles a la vez), valen las marcas.
+   */
+  function midasAuto(days, endMs) {
+    var end = startOfDay(endMs), start = addDays(end, -(MIDAS_DAYS - 1));
+    var q = [0, 0, 0, 0, 0], logged = 0, painDays = 0;
+    for (var d = start; d <= end; d = addDays(d, 1)) {
+      var st = days[dayKey(d)];
+      if (!st) continue;
+      var im = impactOf(st), marked = false;
+      if (im.clase === 'f') { q[0]++; marked = true; } else if (im.clase === 'h') { q[1]++; marked = true; }
+      if (im.casa === 'f') { q[2]++; marked = true; } else if (im.casa === 'h') { q[3]++; marked = true; }
+      if (im.planes) { q[4]++; marked = true; }
+      if (marked || im.nada || st.pain === 0) logged++;
+      if (st.pain > 0) painDays++;
+    }
+    var total = q.reduce(function (a, b) { return a + b; }, 0);
+    return { from: start, to: end, fromKey: dayKey(start), toKey: dayKey(end), q: q, total: total, grade: midasGrade(total),
+             logged: logged, span: MIDAS_DAYS, painDays: painDays, partial: logged < MIDAS_DAYS };
+  }
+
+  /** Comprueba las 5 respuestas del cuestionario manual (días de 0 a 90). */
+  function midasCheck(a) {
+    var v = [];
+    for (var i = 0; i < 5; i++) {
+      var s = a && a[i] != null ? String(a[i]).trim() : '';
+      if (!/^\d+$/.test(s)) return { ok: false, field: i, error: 'Contesta las 5 preguntas con un número de días (pon 0 si ningún día).' };
+      v.push(parseInt(s, 10));
+      if (v[i] > MIDAS_DAYS) return { ok: false, field: i, error: 'Cada respuesta va de 0 a ' + MIDAS_DAYS + ' días.' };
+    }
+    if (v[0] + v[1] > MIDAS_DAYS) return { ok: false, field: 1, error: 'Las preguntas 1 y 2 no pueden sumar más de ' + MIDAS_DAYS + ' días: un día contado en la 1 no se repite en la 2.' };
+    if (v[2] + v[3] > MIDAS_DAYS) return { ok: false, field: 3, error: 'Las preguntas 3 y 4 no pueden sumar más de ' + MIDAS_DAYS + ' días: un día contado en la 3 no se repite en la 4.' };
+    var total = v.reduce(function (x, y) { return x + y; }, 0);
+    return { ok: true, a: v, total: total, grade: midasGrade(total) };
+  }
+
   var api = {
+    MIDAS_DAYS: MIDAS_DAYS, MIDAS_LABELS: MIDAS_LABELS, MIDAS_GRADES: MIDAS_GRADES,
+    impactOf: impactOf, impactToggle: impactToggle, mergeDay: mergeDay, dayIsEmpty: dayIsEmpty,
+    midasGrade: midasGrade, midasAuto: midasAuto, midasCheck: midasCheck,
     HOUR: HOUR, DAY: DAY, WINDOW_DAYS: WINDOW_DAYS, PROFILE_DAYS: PROFILE_DAYS,
     periodRuns: periodRuns, periodStatus: periodStatus, windowKeys: windowKeys, periodAnalysis: periodAnalysis,
     cycleDayOf: cycleDayOf, dateOfCycleDay: dateOfCycleDay,
