@@ -2,7 +2,7 @@
   "firestore": { "rules": "firestore.rules" },
   "hosting": {
     "public": ".",
-    "ignore": ["firebase.json", ".firebaserc", "firestore.rules", "README.md", "tests/**", "**/.*", "**/node_modules/**"],
+    "ignore": ["firebase.json", ".firebaserc", "firestore.rules", "README.md", "tests/**", "**/.*", "**/.*/**", "Claude outputs/**", "**/node_modules/**"],
     "headers": [
       { "source": "**/*.@(html|js|webmanifest)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
     ]
