@@ -405,3 +405,46 @@ test('Cuestionario MIDAS manual: validación (0 a 90, 1+2 y 3+4 no pasan de 90) 
   assert.equal(R.midasCheck([0, 0, 0, 0, 91]).ok, false);
   assert.equal(R.midasCheck([0, 0, 0, 0, 0]).grade.label, 'Mínima o ninguna');
 });
+
+test('ritmo máximo: tomas que quedan, días y cada cuánto', () => {
+  const movil = tript({ count: 10, unit: 'tomas', window: 'movil' });
+  const mk = (...ds) => ds.map((d) => dose('trip', at(12, d)));
+  const hoy = at(12, 25, 13);
+  // 6 de 10, recupera 1 el 17 de enero: 23 días, 1 cada 4
+  assert.deepEqual(R.pace(movil, mk(18, 20, 22, 24), hoy), { days: 23, every: 4, perDay: 1 });
+  // sin tomas: 10 para 30 días, 1 cada 3
+  assert.deepEqual(R.pace(movil, [], hoy), { days: 30, every: 3, perDay: 1 });
+  // quedan 2 y mañana recupera 1, pero las demás tardan: no puede decir «1 al día»
+  const ocho = [dose('trip', at(11, 26)), ...mk(17, 18, 19, 20, 21, 22, 23)];
+  assert.deepEqual(R.pace(movil, ocho, hoy), { days: 1, every: 8, perDay: 1 });
+  // agotado: no hay ritmo
+  assert.equal(R.pace(movil, mk(10, 11, 12, 13, 14, 15, 16, 17, 18, 19), hoy), null);
+  // mes natural: hasta el reinicio del día 1
+  const nat = tript({ count: 10, unit: 'tomas', window: 'natural' });
+  assert.deepEqual(R.pace(nat, mk(3, 8, 12, 20), hoy), { days: 7, every: 2, perDay: 1 });
+  // límite en días: dos tomas el mismo día gastan un día, y hoy ya contado no gasta otro
+  const dd = tript({ count: 3, unit: 'dias', window: 'natural' });
+  assert.deepEqual(R.pace(dd, [...mk(25, 25)], hoy), { days: 7, every: 3, perDay: 1 });
+  // tomar hoy siguiendo el ritmo no cambia el ritmo
+  assert.equal(R.pace(movil, mk(25), hoy).every, 3);
+  assert.equal(R.pace(tript({ count: 15, unit: 'dias', window: 'movil' }), mk(2, 9, 25), hoy).every, 2);
+  // límite alto: varias al día, sin pasar del máximo en 24 h
+  assert.equal(R.pace(tript({ count: 90, unit: 'tomas', window: 'movil' }), [], hoy).perDay, 3);
+  assert.equal(R.pace(tript({ count: 90, unit: 'tomas', window: 'movil' }, { maxPer24h: 2 }), [], hoy).perDay, 2);
+});
+
+test('ritmo máximo: seguirlo nunca llega al límite (casos al azar)', () => {
+  let x = 7; const rnd = (k) => (x = (x * 1103515245 + 12345) % 2147483648) % k;
+  const med = tript({ count: 10, unit: 'tomas', window: 'movil' });
+  const now = at(6, 15, 9);
+  for (let c = 0; c < 200; c++) {
+    const ds = []; for (let i = rnd(10); i > 0; i--) ds.push(dose('trip', R.addDays(at(6, 15, 8), -rnd(30))));
+    const p = R.pace(med, ds, now);
+    const hoyYa = ds.some((d) => R.dayKey(d.t) === R.dayKey(now));
+    for (let k = hoyYa ? p.every : 0; k < 90; k += p.every) {
+      const t = R.addDays(now, k);
+      assert.ok(R.computeStatus(med, ds, t).limit.remaining >= 1, 'caso ' + c + ' día ' + k);
+      ds.push(dose('trip', t));
+    }
+  }
+});

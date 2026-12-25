@@ -7,6 +7,8 @@ App web para el móvil (PWA) que lleva la cuenta de la medicación para la migra
 - **Historial** en calendario, con intensidad del dolor y notas opcionales; se puede corregir o borrar cualquier toma.
 - **Estado del día** como en el papel: dolor sin dolor / 1 / X / XX, vómitos (V), mareo (M) y T automática al tomar un triptán.
 - **Historial** por mes (igual que siempre) o por año (12 meses × 31 días), con filtros: medicación, todo, dolor, vómitos/mareo.
+- **Ritmo máximo**: con límite mensual, cada tarjeta dice para cuántos días son las tomas que quedan y el ritmo para no quedarse sin ellas
+  (p. ej. «6 de 10 tomas para 23 días · 1 cada 4 días como máximo»), contando todas las fechas en que se recuperan tomas. No es una pauta de tratamiento.
 - **Un solo medicamento**: dentro del filtro Medicación, tanto en mes como en año, se elige un medicamento y se colorean solo sus días, con sus tomas, días y límite.
 - **Medicamentos**: en Ajustes se ordenan con las flechas ↑↓ o con «Ordenar por uso (últimos 30 días)»; el orden se comparte con la familia.
   Un medicamento con tomas no se borra: se archiva (sale de Hoy, pero sus tomas siguen en el historial y en el informe) y se puede recuperar.

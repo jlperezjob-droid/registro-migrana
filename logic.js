@@ -134,6 +134,41 @@
     return res;
   }
 
+  /**
+   * Ritmo máximo para no quedarse sin tomas antes de recuperar otras, a partir de res.limit de computeStatus.
+   * Devuelve null si no quedan; si no, { days, every, perDay }: «quedan para `days` días, 1 cada `every` días»
+   * (o `perDay` al día si cabe más de una). Se simula tomar una hoy (salvo que ya la haya tomado) y luego cada N días, teniendo en cuenta
+   * todas las fechas en que se van liberando las anteriores, no solo la primera.
+   */
+  function pace(med, doses, now) {
+    var L = computeStatus(med, doses, now).limit;
+    if (!L || !L.remaining) return null;
+    var natural = L.window === 'natural', byDay = L.unit === 'dias';
+    var end = natural ? startOfNextMonth(now) : (L.nextRelease || addDays(now, WINDOW_DAYS));
+    var days = daysBetween(now, end);
+    var horizon = natural ? days : 2 * WINDOW_DAYS;
+    var old = {}; // tomas (o días) ya gastadas, por antigüedad en días: 0 = hoy, -1 = ayer...
+    doses.forEach(function (d) {
+      if (d.medId !== med.id || d.t > now || d.t < L.periodStart) return;
+      var k = daysBetween(now, d.t); old[k] = byDay ? 1 : (old[k] || 0) + 1;
+    });
+    var takenToday = !!old[0]; // si hoy ya tomó, el ritmo cuenta desde hoy: la siguiente es dentro de N días
+    function fits(every, n) {
+      var used = Object.assign({}, old);
+      for (var d = takenToday ? every : 0; d < horizon; d += every) {
+        used[d] = (used[d] || 0) + n;
+        var sum = 0;
+        Object.keys(used).forEach(function (k) { if (natural || +k > d - WINDOW_DAYS) sum += used[k]; });
+        if (sum > L.count) return false;
+      }
+      return true;
+    }
+    var every = 1, perDay = 1;
+    while (every < WINDOW_DAYS && !fits(every, 1)) every++;
+    if (every === 1 && !byDay) while (perDay < (med.maxPer24h || 24) && fits(1, perDay + 1)) perDay++;
+    return { days: days, every: every, perDay: perDay };
+  }
+
   /** Recuento de tomas por día para una lista de días (para la tira y el calendario). */
   function countsByDay(doses, medId) {
     var out = {};
@@ -458,7 +493,7 @@
     startOfDay: startOfDay, addDays: addDays, startOfMonth: startOfMonth, startOfNextMonth: startOfNextMonth,
     daysBetween: daysBetween, dayKey: dayKey, pad: pad,
     periodStart: periodStart, periodDays: periodDays,
-    computeStatus: computeStatus, countsByDay: countsByDay, daysWithMedication: daysWithMedication
+    computeStatus: computeStatus, pace: pace, countsByDay: countsByDay, daysWithMedication: daysWithMedication
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

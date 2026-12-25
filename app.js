@@ -2,7 +2,7 @@
   'use strict';
   var R = window.RegMed;
   var KEY = 'regmed.v1';
-  var APP_VERSION = '2.6.0';
+  var APP_VERSION = '2.6.1';
   var COLORS = ['#6cc4b8', '#e3b14f', '#9b8cf0', '#e2706b', '#6aa8e8', '#d98ad0', '#9bc46c'];
 
   var view = document.getElementById('view');
@@ -280,8 +280,10 @@
     if (L) {
       var dias = L.unit === 'dias';
       var unitWord = dias ? (L.count === 1 ? 'día' : 'días') : (L.count === 1 ? 'toma' : 'tomas');
-      h += '<div class="big"><span class="num">' + L.remaining + '</span><span class="of">de ' + L.count + ' ' + unitWord +
-           ' disponibles' + (L.window === 'natural' ? ' este mes' : '') + '</span></div>';
+      var pc = R.pace(m, state.doses, now);
+      h += '<div class="big"><span class="num">' + L.remaining + '</span><span class="of">de ' + L.count + ' ' + unitWord + (dias && pc ? ' de toma' : '') +
+           (pc ? (pc.days <= 1 ? ' hasta mañana' : ' para ' + pc.days + ' días')
+               : ' disponibles' + (L.window === 'natural' ? ' este mes' : '')) + '</span></div>';
       if (L.count <= 31) {
         h += '<div class="segs" aria-hidden="true">';
         for (var i = 0; i < L.count; i++) h += '<i class="' + (i < L.remaining ? 'on' : '') + '"></i>';
@@ -289,15 +291,18 @@
       } else {
         h += '<div class="bar" aria-hidden="true"><i style="width:' + (L.remaining / L.count * 100) + '%"></i></div>';
       }
-      var meta = (dias ? plural(L.used, 'día con toma', 'días con toma') : plural(L.used, 'toma', 'tomas')) +
-                 (L.window === 'natural' ? ' este mes' : ' en los últimos 30 días');
-      if (L.over) meta += ' · <b>' + L.over + ' por encima del límite</b>';
-      else if (L.nextRelease && L.remaining > 0) {
-        meta += L.window === 'natural'
-          ? ' · se reinicia el ' + fmtDayShort(L.nextRelease)
-          : ' · recupera ' + L.releaseCount + ' el ' + fmtDay(L.nextRelease);
+      if (pc) {
+        // Ritmo máximo para que lleguen, y cuándo recupera
+        h += '<p class="pace"><b>' + (pc.every > 1 ? '1 cada ' + pc.every + ' días' : pc.perDay + ' al día') + '</b> como máximo</p>';
+        if (L.nextRelease) {
+          h += '<p class="meta pace-next">' + (L.window === 'natural' ? 'Se reinicia el ' : 'Recupera ' + L.releaseCount + ' el ') +
+               fmtDay(L.nextRelease).replace(' de ', ' ') + '</p>';
+        }
+      } else {
+        h += '<p class="meta">' + (dias ? plural(L.used, 'día con toma', 'días con toma') : plural(L.used, 'toma', 'tomas')) +
+             (L.window === 'natural' ? ' este mes' : ' en los últimos 30 días') +
+             (L.over ? ' · <b>' + L.over + ' por encima del límite</b>' : '') + '</p>';
       }
-      h += '<p class="meta">' + meta + '</p>';
     } else {
       var start30 = R.startOfDay(R.addDays(now, -(R.WINDOW_DAYS - 1)));
       var n30 = state.doses.filter(function (d) { return d.medId === m.id && d.t >= start30 && d.t <= now; }).length;
